@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "geekaca"
+version = "0.1.0"
+description = "Agents for extracting questions and knowledge points from mixed documents"
+readme = "README.md"
+requires-python = ">=3.9"
+authors = [
+  { name = "John" }
+]
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "typer>=0.12",
+  "pydantic>=2.7",
+  "orjson>=3.10"
+]
+
+[project.urls]
+Homepage = "https://example.com"
+
+[project.scripts]
+geekaca = "geekaca.cli.main:main"
+geekaca-api = "geekaca.api.server:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+
