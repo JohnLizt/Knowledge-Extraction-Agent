@@ -1,0 +1,272 @@
+import json
+import tempfile
+from pathlib import Path
+from unittest import TestCase
+
+from geekaca.extractors.pdf_extractor import extract_pdf_to_document
+
+
+class TestPDFExtractor(TestCase):
+    """PDF抽取器单元测试"""
+
+    def setUp(self):
+        """测试前准备"""
+        self.test_pdf_path = Path("data/Y_L12_cn.pdf")
+        self.assertTrue(
+            self.test_pdf_path.exists(),
+            f"测试PDF文件不存在: {self.test_pdf_path}"
+        )
+
+    def test_extract_pdf_structure(self):
+        """测试PDF结构化抽取功能"""
+        # 执行抽取
+        document = extract_pdf_to_document(str(self.test_pdf_path), strip_ruby=True, extract_images=True)
+        
+        # 基本验证
+        self.assertIsNotNone(document)
+        self.assertIsNotNone(document.pages)
+        self.assertGreater(len(document.pages), 0)
+        
+        # 输出目录
+        output_dir = Path("data/outputs")
+        output_dir.mkdir(parents=True, exist_ok=True)
+        
+        # 保存结构化JSON
+        json_output_path = output_dir / "test_extract_pdf_structure.json"
+        with open(json_output_path, 'w', encoding='utf-8') as f:
+            json.dump(document.model_dump(), f, ensure_ascii=False, indent=2)
+        
+        # 生成文本报告
+        report_path = output_dir / "test_extract_pdf_structure_report.txt"
+        with open(report_path, 'w', encoding='utf-8') as f:
+            f.write("PDF结构化抽取测试报告\n")
+            f.write("=" * 50 + "\n\n")
+            
+            # 文档基本信息
+            f.write("📄 文档信息:\n")
+            f.write(f"   - 页数: {len(document.pages)}\n")
+            f.write(f"   - 引擎: {document.engine}\n")
+            f.write(f"   - 引擎版本: {document.engine_version}\n")
+            f.write(f"   - 抽取时间: {document.extracted_at}\n")
+            f.write(f"   - 总块数: {sum(len(p.blocks) for p in document.pages)}\n")
+            f.write(f"   - 文本块数: {sum(len([b for b in p.blocks if b.kind == 'text']) for p in document.pages)}\n")
+            f.write(f"   - 图片块数: {sum(len([b for b in p.blocks if b.kind == 'image']) for p in document.pages)}\n\n")
+            
+            # 逐页打印内容
+            for page_idx, page in enumerate(document.pages):
+                f.write(f"📖 第 {page.index} 页 (索引: {page_idx}):\n")
+                f.write(f"   - 尺寸: {page.width} x {page.height}\n")
+                f.write(f"   - 旋转: {page.rotation}°\n")
+                f.write(f"   - 块数: {len(page.blocks)}\n")
+                
+                # 统计块类型
+                text_blocks = [b for b in page.blocks if b.kind == "text"]
+                image_blocks = [b for b in page.blocks if b.kind == "image"]
+                f.write(f"   - 文本块: {len(text_blocks)}\n")
+                f.write(f"   - 图片块: {len(image_blocks)}\n")
+                
+                # 打印文本块内容
+                for block_idx, block in enumerate(text_blocks):
+                    f.write(f"\n   📝 文本块 {block_idx + 1} (ID: {block.id}):\n")
+                    
+                    if not block.lines:
+                        f.write("     (无文本行)\n")
+                        continue
+                    
+                    for line_idx, line in enumerate(block.lines):
+                        if not line.spans:
+                            continue
+                        
+                        # 合并span文本
+                        line_text = "".join(span.text for span in line.spans)
+                        if line_text.strip():  # 只打印非空行
+                            f.write(f"     行 {line_idx + 1}: {repr(line_text)}\n")
+                            
+                            # 打印span详细信息
+                            for span_idx, span in enumerate(line.spans):
+                                if span.text.strip():
+                                    font_info = f"字体:{span.font}" if span.font else "默认字体"
+                                    size_info = f"字号:{span.size}" if span.size else "默认字号"
+                                    f.write(f"       Span {span_idx + 1}: {repr(span.text)} ({font_info}, {size_info})\n")
+        
+        # 打印文档基本信息到控制台
+        print(f"\n📄 文档信息:")
+        print(f"   - 页数: {len(document.pages)}")
+        print(f"   - 引擎: {document.engine}")
+        print(f"   - 引擎版本: {document.engine_version}")
+        print(f"   - 抽取时间: {document.extracted_at}")
+        print(f"   - 总块数: {sum(len(p.blocks) for p in document.pages)}")
+        print(f"   - 文本块数: {sum(len([b for b in p.blocks if b.kind == 'text']) for p in document.pages)}")
+        print(f"   - 图片块数: {sum(len([b for b in p.blocks if b.kind == 'image']) for p in document.pages)}")
+        
+        print(f"\n💾 输出文件:")
+        print(f"   - JSON数据: {json_output_path}")
+        print(f"   - 文本报告: {report_path}")
+        
+        # 验证输出文件
+        self.assertTrue(json_output_path.exists())
+        self.assertTrue(report_path.exists())
+        self.assertGreater(json_output_path.stat().st_size, 0)
+        self.assertGreater(report_path.stat().st_size, 0)
+        
+        # 验证图像抽取
+        image_blocks = [b for page in document.pages for b in page.blocks if b.kind == "image"]
+        if image_blocks:
+            print(f"   - 图像块数: {len(image_blocks)}")
+            extracted_images = [b for b in image_blocks if b.image_ref is not None]
+            print(f"   - 成功抽取图像: {len(extracted_images)}")
+            
+            # 检查图像文件是否存在
+            temp_dir = Path("data/temp")
+            for block in extracted_images:
+                img_path = temp_dir / block.image_ref
+                if img_path.exists():
+                    print(f"     ✓ {block.image_ref} ({img_path.stat().st_size} bytes)")
+                else:
+                    print(f"     ✗ {block.image_ref} (文件不存在)")
+
+    def test_extract_with_ruby_stripping(self):
+        """测试去振假名功能"""
+        # 开启去振假名
+        doc_with_stripping = extract_pdf_to_document(str(self.test_pdf_path), strip_ruby=True)
+        
+        # 关闭去振假名
+        doc_without_stripping = extract_pdf_to_document(str(self.test_pdf_path), strip_ruby=False)
+        
+        # 比较文本长度
+        def get_text_length(doc):
+            total_length = 0
+            for page in doc.pages[:2]:  # 只比较前2页
+                for block in page.blocks:
+                    if block.kind == "text" and block.lines:
+                        for line in block.lines:
+                            for span in line.spans:
+                                total_length += len(span.text)
+            return total_length
+        
+        length_with = get_text_length(doc_with_stripping)
+        length_without = get_text_length(doc_without_stripping)
+        
+        print(f"\n🔍 去振假名效果对比:")
+        print(f"   - 开启去振假名文本长度: {length_with}")
+        print(f"   - 关闭去振假名文本长度: {length_without}")
+        print(f"   - 减少字符数: {length_without - length_with}")
+        print(f"   - 减少比例: {((length_without - length_with) / length_without * 100):.1f}%")
+        
+        # 验证去振假名确实减少了文本长度
+        self.assertLess(length_with, length_without)
+
+    def test_document_schema_validation(self):
+        """测试文档schema验证"""
+        document = extract_pdf_to_document(str(self.test_pdf_path))
+        
+        # 验证文档结构
+        self.assertIsNotNone(document.source)
+        self.assertEqual(document.source.file, str(self.test_pdf_path))
+        self.assertEqual(document.engine, "pymupdf")
+        
+        # 验证页面结构
+        for page in document.pages:
+            self.assertIsInstance(page.index, int)
+            self.assertGreater(page.index, 0)
+            self.assertIsInstance(page.width, float)
+            self.assertIsInstance(page.height, float)
+            self.assertIsInstance(page.blocks, list)
+            
+            # 验证块结构
+            for block in page.blocks:
+                self.assertIn(block.kind, ["text", "image"])
+                self.assertIsInstance(block.id, str)
+                self.assertIsNotNone(block.bbox)
+                
+                if block.kind == "text" and block.lines:
+                    for line in block.lines:
+                        self.assertIsNotNone(line.bbox)
+                        self.assertIsInstance(line.spans, list)
+                        
+                        for span in line.spans:
+                            self.assertIsInstance(span.text, str)
+                            self.assertIsNotNone(span.bbox)
+
+    def test_json_serialization(self):
+        """测试JSON序列化"""
+        document = extract_pdf_to_document(str(self.test_pdf_path))
+        
+        # 序列化为JSON
+        json_str = document.model_dump_json(indent=2)
+        self.assertIsInstance(json_str, str)
+        
+        # 反序列化验证
+        parsed_data = json.loads(json_str)
+        self.assertIn("pages", parsed_data)
+        self.assertIn("source", parsed_data)
+        self.assertIn("engine", parsed_data)
+        
+        print(f"\n💾 JSON序列化测试通过")
+        print(f"   - JSON字符串长度: {len(json_str)}")
+        print(f"   - 反序列化成功")
+
+    def test_temp_file_output(self):
+        """测试临时文件输出"""
+        document = extract_pdf_to_document(str(self.test_pdf_path))
+        
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
+            json.dump(document.model_dump(), f, ensure_ascii=False, indent=2)
+            temp_path = f.name
+        
+        try:
+            # 验证文件存在且可读
+            self.assertTrue(Path(temp_path).exists())
+            
+            # 读取并验证内容
+            with open(temp_path, 'r', encoding='utf-8') as f:
+                loaded_data = json.load(f)
+            
+            self.assertIn("pages", loaded_data)
+            self.assertEqual(len(loaded_data["pages"]), len(document.pages))
+            
+            print(f"\n📁 临时文件输出测试通过")
+            print(f"   - 临时文件路径: {temp_path}")
+            print(f"   - 文件大小: {Path(temp_path).stat().st_size} bytes")
+            
+        finally:
+            # 清理临时文件
+            Path(temp_path).unlink(missing_ok=True)
+
+    def test_image_extraction(self):
+        """测试图像抽取功能"""
+        # 清理之前的图像文件
+        temp_dir = Path("data/temp")
+        for img_file in temp_dir.glob("*.png"):
+            img_file.unlink()
+        
+        # 执行图像抽取
+        document = extract_pdf_to_document(str(self.test_pdf_path), extract_images=True)
+        
+        # 统计图像块
+        image_blocks = [b for page in document.pages for b in page.blocks if b.kind == "image"]
+        extracted_images = [b for b in image_blocks if b.image_ref is not None]
+        
+        print(f"\n🖼️ 图像抽取结果:")
+        print(f"   - 总图像块数: {len(image_blocks)}")
+        print(f"   - 成功抽取图像: {len(extracted_images)}")
+        
+        # 验证抽取的图像文件
+        for block in extracted_images:
+            img_path = temp_dir / block.image_ref
+            self.assertTrue(img_path.exists(), f"图像文件不存在: {img_path}")
+            self.assertGreater(img_path.stat().st_size, 0, f"图像文件为空: {img_path}")
+            print(f"   ✓ {block.image_ref} ({img_path.stat().st_size} bytes)")
+        
+        # 测试不抽取图像的情况
+        document_no_images = extract_pdf_to_document(str(self.test_pdf_path), extract_images=False)
+        image_blocks_no_extract = [b for page in document_no_images.pages for b in page.blocks if b.kind == "image"]
+        extracted_images_no_extract = [b for b in image_blocks_no_extract if b.image_ref is not None]
+        
+        print(f"   - 不抽取图像时: {len(extracted_images_no_extract)} 个图像引用")
+        self.assertEqual(len(extracted_images_no_extract), 0, "不抽取图像时应该有0个图像引用")
+
+
+if __name__ == "__main__":
+    import unittest
+    unittest.main(verbosity=2)

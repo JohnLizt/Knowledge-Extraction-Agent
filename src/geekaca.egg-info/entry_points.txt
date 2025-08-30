@@ -1,3 +1,0 @@
-[console_scripts]
-geekaca = geekaca.cli.main:main
-geekaca-api = geekaca.api.server:main
