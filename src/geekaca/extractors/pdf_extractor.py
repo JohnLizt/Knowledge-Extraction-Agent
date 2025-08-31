@@ -42,7 +42,7 @@ def _is_kana_only(text: str) -> bool:
     return True
 
 
-def extract_pdf_to_document(path: str, strip_ruby: bool = True, extract_images: bool = True) -> Document:
+def _extract_pdf_to_document(path: str, extract_images: bool = True) -> Document:
     doc = fitz.open(path)
     pages: List[Page] = []
     
@@ -127,39 +127,7 @@ def extract_pdf_to_document(path: str, strip_ruby: bool = True, extract_images: 
                     Block(id=block_id, kind=kind, bbox=bbox, image_ref=image_ref)
                 )
 
-        if strip_ruby and page_span_sizes:
-            typical_size = sorted(page_span_sizes)[int(0.5 * (len(page_span_sizes) - 1))]
-            size_threshold = 0.7 * typical_size
 
-            def filter_line(line: TextLine) -> TextLine | None:
-                if not line.spans:
-                    return line
-                span_sizes = [s.size for s in line.spans if s.size is not None]
-                avg_size = sum(span_sizes) / len(span_sizes) if span_sizes else None
-                if avg_size is not None and avg_size <= size_threshold:
-                    if all(_is_kana_only(s.text) for s in line.spans):
-                        return None
-                kept_spans: List[TextSpan] = []
-                for s in line.spans:
-                    if (
-                        s.size is not None
-                        and s.size <= size_threshold
-                        and _is_kana_only(s.text)
-                    ):
-                        continue
-                    kept_spans.append(s)
-                return TextLine(bbox=line.bbox, spans=kept_spans)
-
-            for b in blocks:
-                if b.kind != "text" or not b.lines:
-                    continue
-                new_lines: List[TextLine] = []
-                for ln in b.lines:
-                    fl = filter_line(ln)
-                    if fl is None:
-                        continue
-                    new_lines.append(fl)
-                b.lines = new_lines
 
         page_model = Page(
             index=page_index + 1,
@@ -342,7 +310,7 @@ def detect_pdf_layout(pdf_path: str, config_path: Optional[str] = None) -> Optio
         return None
 
 
-def extract_pdf_with_layout_detection(
+def extract(
     pdf_path: str, 
     strip_ruby: bool = True, 
     extract_images: bool = True,
@@ -373,6 +341,420 @@ def extract_pdf_with_layout_detection(
             if not hasattr(document, 'metadata'):
                 document.metadata = {}
             document.metadata['layout_detection'] = layout_results
+    
+    return document
+
+
+def _strip_ruby_annotations(document: Document) -> Document:
+    """
+    去除文档中的ruby注音
+    
+    Args:
+        document: 原始文档对象
+        
+    Returns:
+        去除ruby注音后的文档对象
+    """
+    def _filter_ruby_line(line: TextLine, size_threshold: float) -> TextLine | None:
+        """过滤ruby注音行"""
+        if not line.spans:
+            return line
+        
+        span_sizes = [s.size for s in line.spans if s.size is not None]
+        avg_size = sum(span_sizes) / len(span_sizes) if span_sizes else None
+        
+        if avg_size is not None and avg_size <= size_threshold:
+            if all(_is_kana_only(s.text) for s in line.spans):
+                return None
+        
+        kept_spans: List[TextSpan] = []
+        for s in line.spans:
+            if (
+                s.size is not None
+                and s.size <= size_threshold
+                and _is_kana_only(s.text)
+            ):
+                continue
+            kept_spans.append(s)
+        
+        return TextLine(bbox=line.bbox, spans=kept_spans)
+    
+    # 处理每个页面
+    for page in document.pages:
+        # 收集页面中所有spans的字体大小
+        page_span_sizes: List[float] = []
+        for block in page.blocks:
+            if block.kind == "text" and block.lines:
+                for line in block.lines:
+                    for span in line.spans:
+                        if span.size is not None:
+                            page_span_sizes.append(span.size)
+        
+        if page_span_sizes:
+            # 计算典型字体大小和阈值
+            typical_size = sorted(page_span_sizes)[int(0.5 * (len(page_span_sizes) - 1))]
+            size_threshold = 0.7 * typical_size
+            
+            # 处理每个文本块
+            for block in page.blocks:
+                if block.kind != "text" or not block.lines:
+                    continue
+                
+                new_lines: List[TextLine] = []
+                for line in block.lines:
+                    filtered_line = _filter_ruby_line(line, size_threshold)
+                    if filtered_line is None:
+                        continue
+                    new_lines.append(filtered_line)
+                
+                block.lines = new_lines
+    
+    return document
+
+
+def _clean_document_spans(document: Document) -> Document:
+    """
+    清洗文档中的spans，支持跨行和跨块的合并
+    
+    Args:
+        document: 原始文档对象
+        
+    Returns:
+        清洗后的文档对象
+    """
+    def _can_merge_spans(span1: TextSpan, span2: TextSpan) -> bool:
+        """判断两个span是否可以合并"""
+        return (span1.font == span2.font and 
+                span1.size == span2.size and 
+                span1.color == span2.color and 
+                span1.flags == span2.flags)
+    
+    def _merge_two_spans(span1: TextSpan, span2: TextSpan) -> TextSpan:
+        """合并两个spans"""
+        merged_text = span1.text + span2.text
+        merged_bbox = BoundingBox(
+            x0=min(span1.bbox.x0, span2.bbox.x0),
+            y0=min(span1.bbox.y0, span2.bbox.y0),
+            x1=max(span1.bbox.x1, span2.bbox.x1),
+            y1=max(span1.bbox.y1, span2.bbox.y1)
+        )
+        
+        return TextSpan(
+            text=merged_text,
+            bbox=merged_bbox,
+            font=span1.font,
+            size=span1.size,
+            color=span1.color,
+            flags=span1.flags
+        )
+    
+    def _merge_spans_in_line(line: TextLine) -> TextLine:
+        """合并一行中可合并的spans"""
+        if not line.spans:
+            return line
+        
+        # 首先过滤掉空的spans
+        filtered_spans = [span for span in line.spans if span.text and span.text.strip()]
+        
+        if len(filtered_spans) <= 1:
+            return TextLine(bbox=line.bbox, spans=filtered_spans)
+        
+        merged_spans: List[TextSpan] = []
+        current_span = filtered_spans[0]
+        
+        for next_span in filtered_spans[1:]:
+            if _can_merge_spans(current_span, next_span):
+                # 合并spans
+                current_span = _merge_two_spans(current_span, next_span)
+            else:
+                merged_spans.append(current_span)
+                current_span = next_span
+        
+        # 添加最后一个span
+        merged_spans.append(current_span)
+        
+        # 重新计算行的边界框
+        if merged_spans:
+            line_bbox = BoundingBox(
+                x0=min(span.bbox.x0 for span in merged_spans),
+                y0=min(span.bbox.y0 for span in merged_spans),
+                x1=max(span.bbox.x1 for span in merged_spans),
+                y1=max(span.bbox.y1 for span in merged_spans)
+            )
+        else:
+            line_bbox = line.bbox
+        
+        return TextLine(bbox=line_bbox, spans=merged_spans)
+    
+    def _merge_spans_across_lines(lines: List[TextLine]) -> List[TextLine]:
+        """跨行合并spans"""
+        if not lines:
+            return lines
+        
+        # 收集所有非空spans
+        all_spans: List[TextSpan] = []
+        for line in lines:
+            cleaned_line = _merge_spans_in_line(line)
+            all_spans.extend(cleaned_line.spans)
+        
+        if len(all_spans) <= 1:
+            return lines
+        
+        # 尝试跨行合并
+        merged_spans: List[TextSpan] = []
+        current_span = all_spans[0]
+        
+        for next_span in all_spans[1:]:
+            if _can_merge_spans(current_span, next_span):
+                # 检查是否应该合并（避免过度合并）
+                # 如果两个spans在y轴上的距离过大，不合并
+                y_distance = abs(current_span.bbox.y1 - next_span.bbox.y0)
+                if y_distance < current_span.bbox.y1 * 0.1:  # 距离小于当前span高度的10%
+                    current_span = _merge_two_spans(current_span, next_span)
+                else:
+                    merged_spans.append(current_span)
+                    current_span = next_span
+            else:
+                merged_spans.append(current_span)
+                current_span = next_span
+        
+        merged_spans.append(current_span)
+        
+        # 重新组织为行结构
+        # 这里使用简单的策略：按y坐标分组
+        if not merged_spans:
+            return lines
+        
+        # 按y坐标排序
+        merged_spans.sort(key=lambda s: (s.bbox.y0, s.bbox.x0))
+        
+        # 重新分组为行
+        new_lines: List[TextLine] = []
+        current_line_spans: List[TextSpan] = []
+        current_y = merged_spans[0].bbox.y0
+        
+        for span in merged_spans:
+            # 如果y坐标差异较大，开始新行
+            if abs(span.bbox.y0 - current_y) > span.bbox.y1 * 0.2:  # 20%的容差
+                if current_line_spans:
+                    # 创建新行
+                    line_bbox = BoundingBox(
+                        x0=min(s.bbox.x0 for s in current_line_spans),
+                        y0=min(s.bbox.y0 for s in current_line_spans),
+                        x1=max(s.bbox.x1 for s in current_line_spans),
+                        y1=max(s.bbox.y1 for s in current_line_spans)
+                    )
+                    new_lines.append(TextLine(bbox=line_bbox, spans=current_line_spans))
+                    current_line_spans = []
+                current_y = span.bbox.y0
+            
+            current_line_spans.append(span)
+        
+        # 添加最后一行
+        if current_line_spans:
+            line_bbox = BoundingBox(
+                x0=min(s.bbox.x0 for s in current_line_spans),
+                y0=min(s.bbox.y0 for s in current_line_spans),
+                x1=max(s.bbox.x1 for s in current_line_spans),
+                y1=max(s.bbox.y1 for s in current_line_spans)
+            )
+            new_lines.append(TextLine(bbox=line_bbox, spans=current_line_spans))
+        
+        return new_lines
+    
+    def _merge_spans_across_blocks(blocks: List[Block]) -> List[Block]:
+        """跨块合并spans"""
+        if not blocks:
+            return blocks
+        
+        # 只处理文本块
+        text_blocks = [b for b in blocks if b.kind == "text" and b.lines]
+        non_text_blocks = [b for b in blocks if b.kind != "text" or not b.lines]
+        
+        if not text_blocks:
+            return blocks
+        
+        # 收集所有文本块的行
+        all_lines: List[TextLine] = []
+        for block in text_blocks:
+            all_lines.extend(block.lines)
+        
+        # 跨行合并
+        merged_lines = _merge_spans_across_lines(all_lines)
+        
+        # 重新组织为块结构
+        # 这里使用简单的策略：按y坐标分组
+        if not merged_lines:
+            return blocks
+        
+        # 按y坐标排序
+        merged_lines.sort(key=lambda l: (l.bbox.y0, l.bbox.x0))
+        
+        # 重新分组为块
+        new_blocks: List[Block] = []
+        current_block_lines: List[TextLine] = []
+        current_y = merged_lines[0].bbox.y0
+        
+        for line in merged_lines:
+            # 如果y坐标差异较大，开始新块
+            if abs(line.bbox.y0 - current_y) > line.bbox.y1 * 0.3:  # 30%的容差
+                if current_block_lines:
+                    # 创建新块
+                    block_bbox = BoundingBox(
+                        x0=min(l.bbox.x0 for l in current_block_lines),
+                        y0=min(l.bbox.y0 for l in current_block_lines),
+                        x1=max(l.bbox.x1 for l in current_block_lines),
+                        y1=max(l.bbox.y1 for l in current_block_lines)
+                    )
+                    new_blocks.append(Block(
+                        id=f"merged_b{len(new_blocks)+1}",
+                        kind="text",
+                        bbox=block_bbox,
+                        lines=current_block_lines
+                    ))
+                    current_block_lines = []
+                current_y = line.bbox.y0
+            
+            current_block_lines.append(line)
+        
+        # 添加最后一个块
+        if current_block_lines:
+            block_bbox = BoundingBox(
+                x0=min(l.bbox.x0 for l in current_block_lines),
+                y0=min(l.bbox.y0 for l in current_block_lines),
+                x1=max(l.bbox.x1 for l in current_block_lines),
+                y1=max(l.bbox.y1 for l in current_block_lines)
+            )
+            new_blocks.append(Block(
+                id=f"merged_b{len(new_blocks)+1}",
+                kind="text",
+                bbox=block_bbox,
+                lines=current_block_lines
+            ))
+        
+        # 添加非文本块
+        new_blocks.extend(non_text_blocks)
+        
+        return new_blocks
+    
+    def _clean_page_spans(page: Page) -> Page:
+        """清洗页面中的spans"""
+        # 跨块合并
+        cleaned_blocks = _merge_spans_across_blocks(page.blocks)
+        
+        return Page(
+            index=page.index,
+            width=page.width,
+            height=page.height,
+            rotation=page.rotation,
+            blocks=cleaned_blocks
+        )
+    
+    # 清洗每个页面
+    cleaned_pages = [_clean_page_spans(page) for page in document.pages]
+    
+    # 创建清洗后的文档
+    cleaned_document = Document(
+        source=document.source,
+        pages=cleaned_pages,
+        extracted_at=document.extracted_at,
+        engine=document.engine,
+        engine_version=document.engine_version
+    )
+    
+    return cleaned_document
+
+
+def _filter_placeholder_characters(document: Document) -> Document:
+    """
+    过滤文档中的占位符字符，如全角空格\u3000等
+    
+    Args:
+        document: 原始文档对象
+        
+    Returns:
+        过滤后的文档对象
+    """
+    def _clean_text(text: str) -> str:
+        """清理文本中的占位符字符"""
+        if not text:
+            return text
+        
+        # 过滤全角空格\u3000和其他常见的占位符字符
+        cleaned = text.replace('\u3000', ' ')  # 全角空格 -> 半角空格
+        
+        # 过滤其他可能的占位符字符
+        # \u00A0: 不间断空格
+        # \u2000-\u200F: 各种空格字符
+        # \u2028: 行分隔符
+        # \u2029: 段落分隔符
+        cleaned = cleaned.replace('\u00A0', ' ')  # 不间断空格 -> 半角空格
+        cleaned = cleaned.replace('\u2000', ' ')  # 四分之一em空格
+        cleaned = cleaned.replace('\u2001', ' ')  # 半em空格
+        cleaned = cleaned.replace('\u2002', ' ')  # em空格
+        cleaned = cleaned.replace('\u2003', ' ')  # em空格
+        cleaned = cleaned.replace('\u2004', ' ')  # 三分之一em空格
+        cleaned = cleaned.replace('\u2005', ' ')  # 四分之一em空格
+        cleaned = cleaned.replace('\u2006', ' ')  # 六分之一em空格
+        cleaned = cleaned.replace('\u2007', ' ')  # 数字空格
+        cleaned = cleaned.replace('\u2008', ' ')  # 标点空格
+        cleaned = cleaned.replace('\u2009', ' ')  # 薄空格
+        cleaned = cleaned.replace('\u200A', ' ')  # 头发空格
+        cleaned = cleaned.replace('\u200B', '')   # 零宽空格（完全移除）
+        cleaned = cleaned.replace('\u200C', '')   # 零宽非连接符（完全移除）
+        cleaned = cleaned.replace('\u200D', '')   # 零宽连接符（完全移除）
+        cleaned = cleaned.replace('\u200E', '')   # 从左到右标记（完全移除）
+        cleaned = cleaned.replace('\u200F', '')   # 从右到左标记（完全移除）
+        cleaned = cleaned.replace('\u2028', ' ')  # 行分隔符 -> 空格
+        cleaned = cleaned.replace('\u2029', ' ')  # 段落分隔符 -> 空格
+        cleaned = cleaned.replace('\uFEFF', '')   # 字节顺序标记（完全移除）
+        
+        # 清理多余的空格
+        cleaned = ' '.join(cleaned.split())
+        
+        return cleaned
+    
+    # 处理每个页面的文本
+    for page in document.pages:
+        for block in page.blocks:
+            if block.kind == "text" and block.lines:
+                for line in block.lines:
+                    for span in line.spans:
+                        if span.text:
+                            # 清理span文本
+                            cleaned_text = _clean_text(span.text)
+                            if cleaned_text != span.text:
+                                span.text = cleaned_text
+    
+    return document
+
+
+def extract_pdf_to_document(path: str, strip_ruby: bool = True, extract_images: bool = True, clean_spans: bool = True) -> Document:
+    """
+    提取PDF内容并返回Document对象
+    
+    Args:
+        path: PDF文件路径
+        strip_ruby: 是否去除ruby注音
+        extract_images: 是否提取图像
+        clean_spans: 是否清洗和合并spans
+        
+    Returns:
+        Document对象
+    """
+    # 调用内部方法提取PDF
+    document = _extract_pdf_to_document(path, extract_images)
+    
+    # 如果启用ruby注音去除，先处理ruby注音
+    if strip_ruby:
+        document = _strip_ruby_annotations(document)
+    
+    # 如果启用清洗，则清洗spans
+    if clean_spans:
+        document = _clean_document_spans(document)
+    
+    # 过滤占位符字符
+    document = _filter_placeholder_characters(document)
     
     return document
 
