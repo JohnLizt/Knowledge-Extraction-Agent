@@ -1,0 +1,13 @@
+inputs: /home/john_wsl/code/agent/geekaca/data/test_image.png
+outputs: /home/john_wsl/code/agent/geekaca/data/outputs/ocr
+visualize: True
+tasks:
+  ocr:
+    model: ocr_ppocr
+    model_config:
+      lang: ch
+      model_version: v5
+      show_log: True
+      det_model_dir: /home/john_wsl/code/agent/geekaca/third_party/PDF-Extract-Kit-main/models/OCR/PaddleOCR/det/ch_PP-OCRv5_det
+      rec_model_dir: /home/john_wsl/code/agent/geekaca/third_party/PDF-Extract-Kit-main/models/OCR/PaddleOCR/rec/ch_PP-OCRv5_rec
+      det_db_box_thresh: 0.3

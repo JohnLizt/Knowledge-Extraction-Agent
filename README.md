@@ -1,10 +1,10 @@
 # Quick start
 
 ```shell
-# install PDF-Extract-Kit
-cd third_party/PDF-Extract-Kit-main
-pip install -r requirements.txt
-python -c "from huggingface_hub import snapshot_download; snapshot_download(repo_id='opendatalab/pdf-extract-kit-1.0', local_dir='./', max_workers=20)"
+# install paddlepaddle
+# pip install paddlepaddle==3.0.0 -i https://www.paddlepaddle.org.cn/packages/stable/cpu/
+python -m pip install paddlepaddle-gpu==3.0.0 -i https://www.paddlepaddle.org.cn/packages/stable/cu126/
+pip install paddleocr
 
 # Install editable
 cd ../../
@@ -14,4 +14,5 @@ pip install -e .
 geekaca extract-questions data/Y_L12_cn.pdf --out data/outputs/questions.jsonl
 geekaca extract-knowledge data/Y_L12_cn.pdf --out data/outputs/knowledge.jsonl
 ```
+
 
