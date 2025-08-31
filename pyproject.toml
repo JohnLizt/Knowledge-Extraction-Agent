@@ -17,7 +17,10 @@ dependencies = [
   "typer>=0.12",
   "pydantic>=2.7",
   "orjson>=3.10",
-  "pymupdf>=1.24.8"
+  "pymupdf>=1.24.8",
+  "huggingface_hub >= 0.34",
+  "opencv-python-headless == 4.6.0.66",
+  "numpy == 1.23.5"
 ]
 
 [project.optional-dependencies]

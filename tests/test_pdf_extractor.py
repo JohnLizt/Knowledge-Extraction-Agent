@@ -3,7 +3,7 @@ import tempfile
 from pathlib import Path
 from unittest import TestCase
 
-from geekaca.extractors.pdf_extractor import extract_pdf_to_document
+from geekaca.extractors.pdf_extractor import extract_pdf_to_document, detect_pdf_layout, extract_pdf_with_layout_detection
 
 
 class TestPDFExtractor(TestCase):
@@ -265,6 +265,130 @@ class TestPDFExtractor(TestCase):
         
         print(f"   - 不抽取图像时: {len(extracted_images_no_extract)} 个图像引用")
         self.assertEqual(len(extracted_images_no_extract), 0, "不抽取图像时应该有0个图像引用")
+
+    def test_layout_detection(self):
+        """测试PDF布局检测功能"""
+        print(f"\n🔍 测试PDF布局检测功能...")
+        
+        # 测试仅布局检测
+        layout_results = detect_pdf_layout(str(self.test_pdf_path))
+        
+        if layout_results:
+            print("✅ 布局检测成功!")
+            print(f"   - 输出路径: {layout_results['output_path']}")
+            print(f"   - 配置文件: {layout_results['config_path']}")
+            print(f"   - 检测结果类型: {type(layout_results['results'])}")
+            
+            if layout_results['results']:
+                print(f"   - 结果数量: {len(layout_results['results'])}")
+                
+                # 验证检测结果结构
+                self.assertIsInstance(layout_results['results'], list)
+                self.assertGreater(len(layout_results['results']), 0)
+                
+                # 检查第一页的结果
+                first_result = layout_results['results'][0]
+                if hasattr(first_result, 'boxes') and hasattr(first_result.boxes, 'xyxy'):
+                    boxes = first_result.boxes.xyxy
+                    classes = first_result.boxes.cls
+                    scores = first_result.boxes.conf
+                    
+                    print(f"   - 第1页检测对象数: {len(boxes)}")
+                    self.assertGreater(len(boxes), 0, "应该检测到至少一个对象")
+                    
+                    # 统计figure类型
+                    figure_count = sum(1 for cls in classes if int(cls) == 3)
+                    print(f"   - 第1页figure数量: {figure_count}")
+                    
+                    # 验证坐标格式
+                    for i, bbox in enumerate(boxes):
+                        self.assertEqual(len(bbox), 4, f"边界框 {i} 应该有4个坐标值")
+                        x1, y1, x2, y2 = bbox
+                        self.assertLess(x1, x2, f"边界框 {i} x1应该小于x2")
+                        self.assertLess(y1, y2, f"边界框 {i} y1应该小于y2")
+                
+                # 验证figure图片保存
+                if 'figures_saved' in layout_results:
+                    figures_saved = layout_results['figures_saved']
+                    print(f"   - 保存的figure图片数: {len(figures_saved)}")
+                    
+                    if figures_saved:
+                        # 检查输出目录
+                        figures_dir = Path("data/outputs/figures")
+                        self.assertTrue(figures_dir.exists(), "figures输出目录应该存在")
+                        
+                        # 验证保存的图片文件
+                        for figure_info in figures_saved[:3]:  # 只检查前3个
+                            img_path = Path(figure_info['file'])
+                            self.assertTrue(img_path.exists(), f"figure图片文件应该存在: {img_path}")
+                            self.assertGreater(img_path.stat().st_size, 0, f"figure图片文件不应该为空: {img_path}")
+                            
+                            print(f"     ✓ {img_path.name} ({img_path.stat().st_size} bytes)")
+                            
+                            # 验证figure信息结构
+                            self.assertIn('page', figure_info)
+                            self.assertIn('figure', figure_info)
+                            self.assertIn('score', figure_info)
+                            self.assertIn('bbox', figure_info)
+                            self.assertIn('file', figure_info)
+                            
+                            self.assertIsInstance(figure_info['page'], int)
+                            self.assertIsInstance(figure_info['figure'], int)
+                            self.assertIsInstance(figure_info['score'], float)
+                            self.assertIsInstance(figure_info['bbox'], list)
+                            self.assertIsInstance(figure_info['file'], str)
+        else:
+            print("❌ 布局检测失败")
+            self.fail("布局检测应该成功")
+
+    def test_extract_with_layout_detection(self):
+        """测试完整提取+布局检测功能"""
+        print(f"\n🔍 测试完整提取+布局检测功能...")
+        
+        # 执行完整提取+布局检测
+        document = extract_pdf_with_layout_detection(
+            str(self.test_pdf_path), 
+            strip_ruby=True, 
+            extract_images=True,
+            enable_layout_detection=True
+        )
+        
+        # 验证文档结构
+        self.assertIsNotNone(document)
+        self.assertIsNotNone(document.pages)
+        self.assertGreater(len(document.pages), 0)
+        
+        # 验证布局检测结果是否添加到元数据中
+        self.assertTrue(hasattr(document, 'metadata'), "文档应该有metadata属性")
+        self.assertIn('layout_detection', document.metadata, "metadata应该包含layout_detection")
+        
+        layout_metadata = document.metadata['layout_detection']
+        self.assertIsNotNone(layout_metadata, "layout_detection元数据不应该为空")
+        
+        print("✅ 完整提取+布局检测成功!")
+        print(f"   - 文档页数: {len(document.pages)}")
+        print(f"   - 布局检测结果: {type(layout_metadata)}")
+        
+        # 验证布局检测结果
+        if layout_metadata and 'results' in layout_metadata:
+            results = layout_metadata['results']
+            print(f"   - 检测结果数量: {len(results)}")
+            self.assertGreater(len(results), 0, "应该有检测结果")
+            
+            # 验证figure图片保存
+            if 'figures_saved' in layout_metadata:
+                figures_saved = layout_metadata['figures_saved']
+                print(f"   - 保存的figure图片数: {len(figures_saved)}")
+                
+                if figures_saved:
+                    # 检查输出目录
+                    figures_dir = Path("data/outputs/figures")
+                    self.assertTrue(figures_dir.exists(), "figures输出目录应该存在")
+                    
+                    # 统计图片文件
+                    png_files = list(figures_dir.glob("*.png"))
+                    print(f"   - figures目录中的PNG文件数: {len(png_files)}")
+                    self.assertGreater(len(png_files), 0, "应该存在figure图片文件")
 
 
 if __name__ == "__main__":
