@@ -4,7 +4,7 @@
 # install paddlepaddle
 # pip install paddlepaddle==3.0.0 -i https://www.paddlepaddle.org.cn/packages/stable/cpu/
 python -m pip install paddlepaddle-gpu==3.0.0 -i https://www.paddlepaddle.org.cn/packages/stable/cu126/
-pip install paddleocr
+python -m pip install "paddleocr[all]"
 
 # Install editable
 cd ../../
