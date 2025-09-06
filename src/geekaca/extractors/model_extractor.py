@@ -7,9 +7,13 @@ from __future__ import annotations
 
 import json
 import os
+import base64
+import io
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 import fitz  # PyMuPDF
+from PIL import Image
+import numpy as np
 
 from geekaca.extractors.layout_detector import LayoutDetector
 from geekaca.extractors.ocr import OCRProcessor
@@ -110,8 +114,8 @@ class ModelExtractor:
                     layout_json_path = page_result['json_file']
                     page_boxes = self._load_layout_boxes(layout_json_path)
                     
-                    # 为每个box填充OCR文本内容
-                    filled_boxes = self._fill_text_content_precise(page_boxes, ocr_results)
+                    # 为每个box填充OCR文本内容和切图
+                    filled_boxes = self._fill_box_content(page_boxes, ocr_results, page_image_path)
                     
                     # 创建页面对象
                     page = Page(
@@ -220,16 +224,17 @@ class ModelExtractor:
             print(f"❌ 加载布局检测结果失败: {e}")
             return []
     
-    def _fill_text_content_precise(self, boxes: List[Box], ocr_results: List[Dict[str, Any]]) -> List[Box]:
+    def _fill_box_content(self, boxes: List[Box], ocr_results: List[Dict[str, Any]], page_image_path: str) -> List[Box]:
         """
-        为每个box精确填充OCR文本内容
+        为每个box精确填充OCR文本内容和切图
         
         Args:
             boxes: 布局检测的边界框列表
             ocr_results: OCR识别结果列表
+            page_image_path: 页面图像文件路径
             
         Returns:
-            List[Box]: 填充文本后的边界框列表
+            List[Box]: 填充文本和图像后的边界框列表
         """
         filled_boxes = []
         
@@ -266,6 +271,11 @@ class ModelExtractor:
             
             # 合并文本
             box.text = ' '.join(filtered_texts)
+            
+            # 如果是图像类型的box，进行切图
+            if box.label == "image":
+                box.image_data = self._crop_image_from_box(page_image_path, box_coords)
+            
             filled_boxes.append(box)
         
         return filled_boxes
@@ -332,6 +342,56 @@ class ModelExtractor:
                 return False
         
         return True
+    
+    def _crop_image_from_box(self, page_image_path: str, box_coords: List[float]) -> Optional[str]:
+        """
+        从页面图像中切出指定box区域的图像，并转换为base64编码
+        
+        Args:
+            page_image_path: 页面图像文件路径
+            box_coords: 边界框坐标 [x0, y0, x1, y1]
+            
+        Returns:
+            str: base64编码的图像数据，如果失败则返回None
+        """
+        try:
+            # 检查图像文件是否存在
+            if not Path(page_image_path).exists():
+                print(f"⚠️ 页面图像文件不存在: {page_image_path}")
+                return None
+            
+            # 打开页面图像
+            with Image.open(page_image_path) as img:
+                # 获取图像尺寸
+                img_width, img_height = img.size
+                
+                # 提取box坐标
+                x0, y0, x1, y1 = box_coords
+                
+                # 确保坐标在图像范围内
+                x0 = max(0, int(x0))
+                y0 = max(0, int(y0))
+                x1 = min(img_width, int(x1))
+                y1 = min(img_height, int(y1))
+                
+                # 检查box是否有效
+                if x0 >= x1 or y0 >= y1:
+                    print(f"⚠️ 无效的box坐标: [{x0}, {y0}, {x1}, {y1}]")
+                    return None
+                
+                # 切图
+                cropped_img = img.crop((x0, y0, x1, y1))
+                
+                # 转换为base64编码
+                buffer = io.BytesIO()
+                cropped_img.save(buffer, format='PNG')
+                img_base64 = base64.b64encode(buffer.getvalue()).decode('utf-8')
+                
+                return img_base64
+                
+        except Exception as e:
+            print(f"⚠️ 切图失败: {e}")
+            return None
     
     def _poly_to_bbox(self, poly: List[List[float]]) -> Optional[List[float]]:
         """
