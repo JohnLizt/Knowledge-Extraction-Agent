@@ -1,0 +1,492 @@
+"""
+模型提取器模块
+基于布局检测和OCR的PDF数据提取器
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Optional, Dict, Any, List
+import fitz  # PyMuPDF
+
+from geekaca.extractors.layout_detector import LayoutDetector
+from geekaca.extractors.ocr import OCRProcessor
+from geekaca.schemas.extract_data_schema import ExtractData, SourceRef, Page, Box
+
+
+class ModelExtractor:
+    """基于模型的PDF数据提取器"""
+    
+    def __init__(self, 
+                 output_dir: Optional[str] = None,
+                 layout_model_name: str = "PP-DocLayout_plus-L",
+                 enable_furigana_filter: bool = True,
+                 **kwargs):
+        """
+        初始化模型提取器
+        
+        Args:
+            output_dir: 输出目录路径
+            layout_model_name: 布局检测模型名称
+            enable_furigana_filter: 是否启用振假名过滤，默认为True
+            **kwargs: 其他配置参数
+        """
+        self.output_dir = Path(output_dir) if output_dir else Path("data/outputs/model_extraction")
+        self.layout_model_name = layout_model_name
+        self.enable_furigana_filter = enable_furigana_filter
+        self.config = kwargs
+        
+        # 确保输出目录存在
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        
+        # 创建子目录
+        (self.output_dir / "json").mkdir(parents=True, exist_ok=True)
+        
+        # 初始化组件
+        self.layout_detector = LayoutDetector(model_name=layout_model_name)
+        self.ocr_processor = OCRProcessor()
+    
+    def extract(self, pdf_path: str, **kwargs) -> Optional[ExtractData]:
+        """
+        提取PDF数据
+        
+        Args:
+            pdf_path: PDF文件路径
+            **kwargs: 其他提取参数
+            
+        Returns:
+            ExtractData: 提取的数据对象，如果失败则返回None
+        """
+        try:
+            # 验证文件路径
+            pdf_file = Path(pdf_path)
+            if not pdf_file.exists():
+                print(f"❌ PDF文件不存在: {pdf_path}")
+                return None
+            
+            print(f"🚀 开始提取PDF: {pdf_file.name}")
+            
+            # 1. 调用布局检测器
+            print("📐 执行布局检测...")
+            layout_result = self.layout_detector.detect_pdf_layout(
+                str(pdf_file), 
+                str(self.output_dir / "layout_detection")
+            )
+            
+            if not layout_result:
+                print("❌ 布局检测失败")
+                return None
+            
+            print(f"✅ 布局检测完成，检测到 {layout_result['total_results']} 页")
+            
+            # 2. 分页OCR
+            pages = []
+            pdf_doc = fitz.open(str(pdf_file))
+            print(f"📐 执行分页OCR...")
+            
+            try:
+                for i, page_result in enumerate(layout_result['results']):
+                    print(f"📄 处理第 {i+1} 页...")
+                    
+                    # 将PDF页面转换为图像
+                    page_image_path = self._pdf_page_to_image(
+                        pdf_doc, i, self.output_dir / "page_images"
+                    )
+                    
+                    if not page_image_path:
+                        print(f"⚠️ 第 {i+1} 页转换为图像失败")
+                        continue
+                    
+                    # 调用OCR的process_image方法获取详细结果
+                    ocr_results = self.ocr_processor.process_image(str(page_image_path), str(self.output_dir / "ocr"))
+                    
+                    if not ocr_results:
+                        print(f"⚠️ 第 {i+1} 页OCR识别失败")
+                        continue
+                    
+                    # 读取布局检测结果
+                    layout_json_path = page_result['json_file']
+                    page_boxes = self._load_layout_boxes(layout_json_path)
+                    
+                    # 为每个box填充OCR文本内容
+                    filled_boxes = self._fill_text_content_precise(page_boxes, ocr_results)
+                    
+                    # 创建页面对象
+                    page = Page(
+                        index=i + 1,
+                        boxes=filled_boxes
+                    )
+                    pages.append(page)
+                    
+                    print(f"✅ 第 {i+1} 页处理完成，包含 {len(filled_boxes)} 个边界框")
+            
+            finally:
+                pdf_doc.close()
+            
+            # 3. 创建提取数据对象
+            source_ref = SourceRef(file=pdf_file.name)
+            extract_data = ExtractData(
+                source=source_ref,
+                pages=pages,
+                extracted_at=self._get_current_timestamp()
+            )
+            
+            # 4. 输出JSON文件
+            json_output_path = self.output_dir / "json" / f"{pdf_file.stem}_extract_data.json"
+            self._save_extract_data_json(extract_data, str(json_output_path))
+            
+            print(f"🎉 PDF提取完成！")
+            print(f"   - 处理页面数: {len(pages)}")
+            print(f"   - 输出JSON: {json_output_path}")
+            
+            return extract_data
+            
+        except Exception as e:
+            print(f"❌ PDF提取失败: {e}")
+            import traceback
+            traceback.print_exc()
+            return None
+    
+    def _pdf_page_to_image(self, pdf_doc: fitz.Document, page_index: int, 
+                          output_dir: Path) -> Optional[Path]:
+        """
+        将PDF页面转换为图像
+        
+        Args:
+            pdf_doc: PDF文档对象
+            page_index: 页面索引
+            output_dir: 输出目录
+            
+        Returns:
+            Path: 图像文件路径，如果失败则返回None
+        """
+        try:
+            if page_index >= len(pdf_doc):
+                print(f"⚠️ 页面索引 {page_index} 超出范围")
+                return None
+            
+            page = pdf_doc[page_index]
+            
+            # 设置渲染参数
+            matrix = fitz.Matrix(2, 2)  # 2倍缩放，提高图像质量
+            pix = page.get_pixmap(matrix=matrix)
+            
+            # 生成图像文件名
+            image_filename = f"page_{page_index + 1:03d}.png"
+            image_path = output_dir / image_filename
+            
+            # 保存图像
+            output_dir.mkdir(parents=True, exist_ok=True)
+            pix.save(str(image_path))
+            pix = None
+            
+            return image_path
+            
+        except Exception as e:
+            print(f"❌ PDF页面转图像失败: {e}")
+            return None
+    
+    def _load_layout_boxes(self, layout_json_path: str) -> List[Box]:
+        """
+        加载布局检测的边界框数据
+        
+        Args:
+            layout_json_path: 布局检测JSON文件路径
+            
+        Returns:
+            List[Box]: 边界框列表
+        """
+        try:
+            with open(layout_json_path, 'r', encoding='utf-8') as f:
+                layout_data = json.load(f)
+            
+            boxes = []
+            for box_data in layout_data.get('boxes', []):
+                box = Box(
+                    cls_id=box_data['cls_id'],
+                    label=box_data['label'],
+                    score=box_data['score'],
+                    coordinate=box_data['coordinate'],
+                    text=None,  # 初始为空，后续填充OCR文本
+                    image_data=None  # 图像数据先置空
+                )
+                boxes.append(box)
+            
+            return boxes
+            
+        except Exception as e:
+            print(f"❌ 加载布局检测结果失败: {e}")
+            return []
+    
+    def _fill_text_content_precise(self, boxes: List[Box], ocr_results: List[Dict[str, Any]]) -> List[Box]:
+        """
+        为每个box精确填充OCR文本内容
+        
+        Args:
+            boxes: 布局检测的边界框列表
+            ocr_results: OCR识别结果列表
+            
+        Returns:
+            List[Box]: 填充文本后的边界框列表
+        """
+        filled_boxes = []
+        
+        for box in boxes:
+            # 获取box的边界框坐标
+            box_coords = box.coordinate  # [x0, y0, x1, y1]
+            box_ocr_items = []
+            
+            # 收集该box内的所有OCR结果
+            for ocr_result in ocr_results:
+                if 'poly' in ocr_result and 'text' in ocr_result:
+                    # 获取OCR文本的边界框
+                    ocr_poly = ocr_result['poly']
+                    ocr_text = ocr_result['text']
+                    
+                    # 计算OCR文本的边界框
+                    ocr_bbox = self._poly_to_bbox(ocr_poly)
+                    if ocr_bbox:
+                        # 检查OCR文本是否在box内部
+                        if self._is_overlapping(box_coords, ocr_bbox):
+                            # 计算OCR框的面积
+                            ocr_area = (ocr_bbox[2] - ocr_bbox[0]) * (ocr_bbox[3] - ocr_bbox[1])
+                            box_ocr_items.append({
+                                'text': ocr_text,
+                                'bbox': ocr_bbox,
+                                'area': ocr_area
+                            })
+            
+            # 根据配置决定是否过滤振假名
+            if self.enable_furigana_filter:
+                filtered_texts = self._filter_furigana_in_box(box_ocr_items)
+            else:
+                filtered_texts = [item['text'] for item in box_ocr_items]
+            
+            # 合并文本
+            box.text = ' '.join(filtered_texts)
+            filled_boxes.append(box)
+        
+        return filled_boxes
+    
+    def _filter_furigana_in_box(self, box_ocr_items: List[Dict]) -> List[str]:
+        """
+        在单个box内过滤振假名
+        
+        Args:
+            box_ocr_items: box内的OCR项目列表，每个项目包含text, bbox, area
+            
+        Returns:
+            List[str]: 过滤后的文本列表
+        """
+        if not box_ocr_items:
+            return []
+        
+        # 计算面积阈值（其他OCR框面积的平均数）
+        areas = [item['area'] for item in box_ocr_items]
+        average_area = sum(areas) / len(areas) if areas else 0
+        
+        # 设置面积阈值：小于平均面积
+        area_threshold = average_area
+        
+        filtered_texts = []
+        
+        for item in box_ocr_items:
+            text = item['text']
+            area = item['area']
+            
+            # 检查是否为振假名
+            is_furigana = False
+            
+            # 标准1：全部为平假名
+            if self._is_all_hiragana(text):
+                # 标准2：OCR边界框面积显著小于box内其他OCR框
+                if area < area_threshold:
+                    is_furigana = True
+            
+            # 如果不是振假名，则保留
+            if not is_furigana:
+                filtered_texts.append(text)
+        
+        return filtered_texts
+    
+    def _is_all_hiragana(self, text: str) -> bool:
+        """
+        检查文本是否全部为平假名
+        
+        Args:
+            text: 待检查的文本
+            
+        Returns:
+            bool: 是否全部为平假名
+        """
+        if not text or not text.strip():
+            return False
+        
+        text = text.strip()
+        
+        # 平假名范围: ひらがな (U+3040-U+309F)
+        for char in text:
+            if not ('\u3040' <= char <= '\u309F'):
+                return False
+        
+        return True
+    
+    def _poly_to_bbox(self, poly: List[List[float]]) -> Optional[List[float]]:
+        """
+        将多边形坐标转换为边界框坐标
+        
+        Args:
+            poly: 多边形坐标列表 [[x1,y1], [x2,y2], [x3,y3], [x4,y4]]
+            
+        Returns:
+            List[float]: 边界框坐标 [x0, y0, x1, y1]，如果失败则返回None
+        """
+        try:
+            if not poly or len(poly) < 4:
+                return None
+            
+            # 提取所有x和y坐标
+            x_coords = [point[0] for point in poly]
+            y_coords = [point[1] for point in poly]
+            
+            # 计算边界框
+            x0 = min(x_coords)
+            y0 = min(y_coords)
+            x1 = max(x_coords)
+            y1 = max(y_coords)
+            
+            return [x0, y0, x1, y1]
+            
+        except Exception as e:
+            print(f"⚠️ 多边形转边界框失败: {e}")
+            return None
+    
+    def _is_overlapping(self, bbox1: List[float], bbox2: List[float], threshold: float = 0.8) -> bool:
+        """
+        检查两个边界框是否重叠
+        
+        Args:
+            bbox1: 第一个边界框 [x0, y0, x1, y1]
+            bbox2: 第二个边界框 [x0, y0, x1, y1]
+            threshold: 重叠阈值
+            
+        Returns:
+            bool: 是否重叠
+        """
+        try:
+            x1_0, y1_0, x1_1, y1_1 = bbox1
+            x2_0, y2_0, x2_1, y2_1 = bbox2
+            
+            # 计算重叠区域
+            overlap_x0 = max(x1_0, x2_0)
+            overlap_y0 = max(y1_0, y2_0)
+            overlap_x1 = min(x1_1, x2_1)
+            overlap_y1 = min(y1_1, y2_1)
+            
+            # 检查是否有重叠
+            if overlap_x0 < overlap_x1 and overlap_y0 < overlap_y1:
+                # 计算重叠面积
+                overlap_area = (overlap_x1 - overlap_x0) * (overlap_y1 - overlap_y0)
+                
+                # 计算两个框的面积
+                area1 = (x1_1 - x1_0) * (y1_1 - y1_0)
+                area2 = (x2_1 - x2_0) * (y2_1 - y2_0)
+                
+                # 计算重叠比例
+                overlap_ratio = overlap_area / min(area1, area2)
+                
+                return overlap_ratio >= threshold
+            
+            return False
+            
+        except Exception as e:
+            print(f"⚠️ 重叠检查失败: {e}")
+            return False
+    
+    def _calculate_overlap_ratio(self, bbox1: List[float], bbox2: List[float]) -> float:
+        """
+        计算两个边界框的重叠比例
+        
+        Args:
+            bbox1: 第一个边界框 [x0, y0, x1, y1]
+            bbox2: 第二个边界框 [x0, y0, x1, y1]
+            
+        Returns:
+            float: 重叠比例
+        """
+        try:
+            x1_0, y1_0, x1_1, y1_1 = bbox1
+            x2_0, y2_0, x2_1, y2_1 = bbox2
+            
+            # 计算重叠区域
+            overlap_x0 = max(x1_0, x2_0)
+            overlap_y0 = max(y1_0, y2_0)
+            overlap_x1 = min(x1_1, x2_1)
+            overlap_y1 = min(y1_1, y2_1)
+            
+            # 检查是否有重叠
+            if overlap_x0 < overlap_x1 and overlap_y0 < overlap_y1:
+                # 计算重叠面积
+                overlap_area = (overlap_x1 - overlap_x0) * (overlap_y1 - overlap_y0)
+                
+                # 计算两个框的面积
+                area1 = (x1_1 - x1_0) * (y1_1 - y1_0)
+                area2 = (x2_1 - x2_0) * (y2_1 - y2_0)
+                
+                # 计算重叠比例（相对于较小的框）
+                return overlap_area / min(area1, area2)
+            
+            return 0.0
+            
+        except Exception as e:
+            print(f"⚠️ 重叠比例计算失败: {e}")
+            return 0.0
+    
+    def _save_extract_data_json(self, extract_data: ExtractData, output_path: str):
+        """
+        保存提取数据为JSON文件
+        
+        Args:
+            extract_data: 提取的数据对象
+            output_path: 输出文件路径
+        """
+        try:
+            # 转换为字典
+            data_dict = extract_data.model_dump()
+            
+            # 确保输出目录存在
+            Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+            
+            # 保存JSON文件
+            with open(output_path, 'w', encoding='utf-8') as f:
+                json.dump(data_dict, f, ensure_ascii=False, indent=2)
+            
+            print(f"✅ 提取数据已保存到: {output_path}")
+            
+        except Exception as e:
+            print(f"❌ 保存JSON文件失败: {e}")
+    
+    def _get_current_timestamp(self) -> str:
+        """获取当前时间戳"""
+        from datetime import datetime
+        return datetime.now().isoformat()
+    
+    def cleanup(self):
+        """清理资源"""
+        # 清理OCR处理器
+        if hasattr(self.ocr_processor, 'cleanup'):
+            self.ocr_processor.cleanup()
+        
+        # 清理布局检测器
+        if hasattr(self.layout_detector, 'cleanup'):
+            self.layout_detector.cleanup()
+    
+    def __enter__(self):
+        """上下文管理器入口"""
+        return self
+    
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        """上下文管理器出口"""
+        self.cleanup()

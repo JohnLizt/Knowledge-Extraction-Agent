@@ -34,11 +34,13 @@
 - [x] 布局检测模型（[PP-StructureV3](https://www.paddleocr.ai/latest/version3.x/pipeline_usage/PP-StructureV3.html)）
 - [x] OCR模型（[PP-OCRv5](https://www.paddleocr.ai/latest/version3.x/pipeline_usage/OCR.html) 支持多语种识别）
 - [ ] 整合抽取结果
-  - [ ] schema设计：以box为基本单位
-    - [ ] 图像存储：base64编码
-    - [ ] 图像存储：文件lu'jign
+  - [x] schema设计：以box为基本单位
+  - [x] 整页OCR + 布局box匹配
+    - [x] 振假名过滤：小于box内部平均字号，且全部为平假名
+
   - [ ] 例图分割
-  - [ ] 整页OCR后 + 布局检测分类
+    - [ ] base64存储
+    - [ ] 文件路径存储
 
 
 
