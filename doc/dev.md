@@ -31,8 +31,15 @@
 >
 > 在日语教育文本抽取场景下，教材文档的数据量不大，没有复杂公式和精确数据场景，因此以上缺点可以容忍，优先考虑OCR方案。以下使用 paddleocr 模型开发
 
-- [x] 布局检测（[PP-StructureV3](https://www.paddleocr.ai/latest/version3.x/pipeline_usage/PP-StructureV3.html)）
-- [x] OCR（[PP-OCRv5](https://www.paddleocr.ai/latest/version3.x/pipeline_usage/OCR.html) 支持多语种识别）
+- [x] 布局检测模型（[PP-StructureV3](https://www.paddleocr.ai/latest/version3.x/pipeline_usage/PP-StructureV3.html)）
+- [x] OCR模型（[PP-OCRv5](https://www.paddleocr.ai/latest/version3.x/pipeline_usage/OCR.html) 支持多语种识别）
+- [ ] 整合抽取结果
+  - [ ] schema设计：以box为基本单位
+    - [ ] 图像存储：base64编码
+    - [ ] 图像存储：文件lu'jign
+  - [ ] 例图分割
+  - [ ] 整页OCR后 + 布局检测分类
+
 
 
 
@@ -40,7 +47,7 @@
 
 > 传统PDF解析，基于PDF页面元素Block-line-span等层级进行结构化提取，使用MuPDF开源工具测试
 >
-> 目前看整体效果不好，放弃使用
+> 目前看整体效果不好，**<u>暂不使用</u>**
 
 - [ ] ~~内嵌文本抽取（MuPDF）~~
 
