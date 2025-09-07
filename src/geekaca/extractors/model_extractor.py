@@ -262,12 +262,12 @@ class ModelExtractor(Extractor):
                     if ocr_bbox:
                         # 检查OCR文本是否在box内部
                         if self._is_overlapping(box_coords, ocr_bbox):
-                            # 计算OCR框的面积
-                            ocr_area = (ocr_bbox[2] - ocr_bbox[0]) * (ocr_bbox[3] - ocr_bbox[1])
+                            # 计算OCR框的高度
+                            ocr_height = ocr_bbox[3] - ocr_bbox[1]
                             box_ocr_items.append({
                                 'text': ocr_text,
                                 'bbox': ocr_bbox,
-                                'area': ocr_area
+                                'height': ocr_height
                             })
             
             # 根据配置决定是否过滤振假名
@@ -350,12 +350,12 @@ class ModelExtractor(Extractor):
         
         return sorted_boxes
     
-    def _filter_furigana_in_box(self, box_ocr_items: List[Dict]) -> List[str]:
+    def _filter_furigana_in_box(self, box_ocr_items: List[Dict], threshold: float = 0.8) -> List[str]:
         """
         在单个box内过滤振假名
         
         Args:
-            box_ocr_items: box内的OCR项目列表，每个项目包含text, bbox, area
+            box_ocr_items: box内的OCR项目列表，每个项目包含text, bbox, height
             
         Returns:
             List[str]: 过滤后的文本列表
@@ -363,27 +363,27 @@ class ModelExtractor(Extractor):
         if not box_ocr_items:
             return []
         
-        # 计算面积阈值（其他OCR框面积的平均数）
-        areas = [item['area'] for item in box_ocr_items]
-        average_area = sum(areas) / len(areas) if areas else 0
+        # 计算高度阈值（box内OCR框的最大高度）
+        heights = [item['height'] for item in box_ocr_items]
+        max_height = max(heights) if heights else 0
         
-        # 设置面积阈值：小于平均面积
-        area_threshold = average_area
+        # 设置高度阈值：小于最大高度的threshold倍
+        height_threshold = max_height * threshold
         
         filtered_texts = []
         
         for item in box_ocr_items:
             text = item['text']
-            area = item['area']
+            height = item['height']
             
             # 检查是否为振假名
             is_furigana = False
             
-            # 标准1：全部为平假名
-            if self._is_all_hiragana(text):
-                # 标准2：OCR边界框面积显著小于box内其他OCR框
-                if area < area_threshold:
-                    is_furigana = True
+            # 过滤条件1：OCR边界框高度显著小于正文
+            if height < height_threshold:
+                # 过滤条件2：全部为平假名（不含其他符号）
+                if self._is_all_hiragana(text):
+                     is_furigana = True
             
             # 如果不是振假名，则保留
             if not is_furigana:
@@ -394,7 +394,6 @@ class ModelExtractor(Extractor):
     def _is_all_hiragana(self, text: str) -> bool:
         """
         检查文本是否全部为平假名
-        (实际使用中发现OCR可能把平假名识别成符号等，这里暂且放宽条件，只要含有平假名的小字就认为是振假名)
         
         Args:
             text: 待检查的文本
@@ -409,10 +408,10 @@ class ModelExtractor(Extractor):
         
         # 平假名范围: ひらがな (U+3040-U+309F)
         for char in text:
-            if ('\u3040' <= char <= '\u309F'):
-                return True
+            if not ('\u3040' <= char <= '\u309F'):
+                return False
         
-        return False
+        return True
     
     def _crop_image_from_box(self, page_image_path: str, box_coords: List[float]) -> Optional[str]:
         """
@@ -494,7 +493,7 @@ class ModelExtractor(Extractor):
             print(f"⚠️ 多边形转边界框失败: {e}")
             return None
     
-    def _is_overlapping(self, bbox1: List[float], bbox2: List[float], threshold: float = 0.8) -> bool:
+    def _is_overlapping(self, bbox1: List[float], bbox2: List[float], threshold: float = 0.7) -> bool:
         """
         检查两个边界框是否重叠
         

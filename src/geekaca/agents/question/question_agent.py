@@ -131,16 +131,13 @@ class QuestionAgent:
         image_counter = 0
         
         for box_idx, box in enumerate(page.boxes):
-            page_content += f"\n[区域 {box_idx + 1}] 类型: {box.label}\n"
+            # page_content += f"\n[区域 {box_idx + 1}] 类型: {box.label}\n"
             # page_content += f"坐标: {box.coordinate}\n"
             
             if box.text:
-                page_content += f"文档内容: {box.text}\n"
+                page_content += f"{box.text}\n"
             
-            if box.label == "image":
-                if box.text:
-                    page_content += f"图像内容: {box.text}\n"
-                if box.image_data:
+            if box.label == "image" and box.image_data:
                     # 使用LLM提供商格式化图像数据
                     images_data.append(self.llm_provider.format_image_data(box.image_data))
                     image_counter += 1
