@@ -46,7 +46,7 @@ class ModelExtractor:
         self.output_dir.mkdir(parents=True, exist_ok=True)
         
         # 创建子目录
-        (self.output_dir / "json").mkdir(parents=True, exist_ok=True)
+        (self.output_dir / "extractor_output").mkdir(parents=True, exist_ok=True)
         
         # 初始化组件
         self.layout_detector = LayoutDetector(model_name=layout_model_name)
@@ -124,7 +124,7 @@ class ModelExtractor:
                     )
                     pages.append(page)
                     
-                    print(f"✅ 第 {i+1} 页处理完成，包含 {len(filled_boxes)} 个边界框")
+                    print(f"✅ 第 {i+1} 页处理完成，包含 {len(filled_boxes)} 个box")
             
             finally:
                 pdf_doc.close()
@@ -138,7 +138,7 @@ class ModelExtractor:
             )
             
             # 4. 输出JSON文件
-            json_output_path = self.output_dir / "json" / f"{pdf_file.stem}_extract_data.json"
+            json_output_path = self.output_dir / "extractor_output" / f"{pdf_file.stem}_extract_data.json"
             self._save_extract_data_json(extract_data, str(json_output_path))
             
             print(f"🎉 PDF提取完成！")

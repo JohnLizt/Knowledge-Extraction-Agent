@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Optional
 
@@ -8,6 +9,7 @@ import typer
 
 from geekaca.agents import QuestionAgent, KnowledgeAgent
 from geekaca.extractors.pdf_extractor import extract_pdf_to_document
+from geekaca.llm.aliyun_provider import AliyunProvider
 
 
 app = typer.Typer(help="Geekaca Agents CLI")
@@ -24,29 +26,72 @@ def _write_jsonl(objects, out: Optional[Path]) -> None:
             typer.echo(line)
 
 
-@app.command(name="extract-pdf-structure")
-def extract_pdf_structure(
-    source: Path,
-    out: Optional[Path] = typer.Option(None, help="Output JSON path"),
-    strip_ruby: bool = typer.Option(True, help="Heuristically strip Japanese ruby/furigana"),
-    extract_images: bool = typer.Option(True, help="Extract images to data/temp directory"),
-) -> None:
-    """Extract structured text/layout from a PDF into a JSON file following the document schema."""
-    doc = extract_pdf_to_document(str(source), strip_ruby=strip_ruby, extract_images=extract_images)
-    js = doc.model_dump()
-    if out:
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(js, ensure_ascii=False, indent=2), encoding="utf-8")
-        typer.echo(f"Wrote structured document to {out}")
-    else:
-        typer.echo(json.dumps(js, ensure_ascii=False))
-
 @app.command(name="extract-questions")
-def extract_questions(source: Path, out: Optional[Path] = typer.Option(None, help="Output JSONL path")) -> None:
+def extract_questions(source: Path) -> None:
     """Extract questions from a document and output as JSONL."""
-    agent = QuestionAgent()
-    items = agent.extract_questions(str(source))
-    _write_jsonl([x.model_dump() for x in items], out)
+    print("📚 运行 QuestionAgent")
+    print("=" * 50)
+    
+    if not Path(source).exists():
+        print(f"❌ 输入文件不存在: {source}")
+        print("   请确保PDF文件存在")
+        return
+    
+    print("🤖 初始化QuestionAgent...")
+    llm_provider = AliyunProvider(model="qwen-flash")
+    agent = QuestionAgent(llm_provider)
+    print("✅ QuestionAgent初始化成功")
+    
+    print(f"📄 开始处理文档: {source}")
+    questions = agent.extract_questions(source)
+    
+    if questions:
+        print(f"\n✅ 成功提取 {len(questions)} 个题目")
+        print("=" * 50)
+        
+        for i, question in enumerate(questions):
+            print(f"\n📝 题目 {i+1}:")
+            print(f"  ID: {question.id}")
+            print(f"  主干: {question.stem}")
+            
+            if question.description:
+                print(f"  描述: {question.description}")
+            
+            if question.options:
+                print(f"  选项:")
+                for j, option in enumerate(question.options):
+                    print(f"    {chr(65+j)}. {option}")
+            
+            if question.answer:
+                print(f"  答案: {question.answer}")
+            
+            if question.explanation:
+                print(f"  解释: {question.explanation}")
+            
+            if question.confidence:
+                print(f"  置信度: {question.confidence:.2f}")
+            
+            print(f"  来源: {question.source.file}")
+            print(f"  提取时间: {question.extracted_at}")
+        
+        # 6. 保存结果到JSON文件
+        output_file = "data/outputs/" + source.stem + "/results/extracted_questions.json"
+        Path(output_file).parent.mkdir(parents=True, exist_ok=True)
+        
+        # 转换为字典格式以便JSON序列化
+        questions_dict = [question.dict() for question in questions]
+        
+        with open(output_file, 'w', encoding='utf-8') as f:
+            json.dump(questions_dict, f, ensure_ascii=False, indent=2)
+        
+        print(f"\n💾 结果已保存到: {output_file}")
+        
+    else:
+        print("⚠️ 没有提取到题目")
+        print("   可能的原因:")
+        print("   1. 文档中没有题目内容")
+        print("   2. GPT模型无法识别题目格式")
+        print("   3. API调用失败")
 
 
 @app.command(name="extract-knowledge")
