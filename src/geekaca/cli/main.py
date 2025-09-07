@@ -87,7 +87,7 @@ def extract_questions(source: Path) -> None:
                 if question.images:
                     f.write(f"  图像:\n")
                     for j, image in enumerate(question.images):
-                        f.write(f"    {j+1}. \n")
+                        f.write(f"     图像{j+1}:\n")
                         f.write(f"     大小: {len(base64.b64decode(image.data)) / 1024} KB\n")
                         f.write(f"     置信度: {image.confidence}\n")
                         f.write(f"     原因: {image.reason}\n")

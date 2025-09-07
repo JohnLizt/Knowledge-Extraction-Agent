@@ -11,7 +11,7 @@ from .base import LLMProvider
 class AliyunProvider(LLMProvider):
     """阿里云通义千问 LLM提供商"""
     
-    def __init__(self, model: str = "qwen-flash", api_key: str = 'sk-cb3eb111c6b647548e248ee4cb817efd', **kwargs):
+    def __init__(self, model: str = "qwen-flash", api_key: str = None, **kwargs):
         """
         初始化阿里云通义千问提供商
         

@@ -217,17 +217,7 @@ class QuestionAgent:
             raise
 
     def _parse_llm_response_for_page(self, response: str, source_ref, page_index: int) -> List[Question]:
-        """
-        解析LLM响应并转换为Question对象，支持重试机制
-        
-        Args:
-            response: LLM API响应
-            source_ref: 源文件引用
-            page_index: 页码
-            
-        Returns:
-            List[Question]: Question对象列表
-        """
+        """解析LLM响应并转换为Question对象，支持重试机制"""
         max_retries = 10
         
         for attempt in range(max_retries):
@@ -241,13 +231,39 @@ class QuestionAgent:
                 response_clean = response_clean.strip()
                 
                 # 解析JSON
-                questions_data = json.loads(response_clean)
+                parsed_data = json.loads(response_clean)
+                
+                # 处理不同的返回格式
+                if isinstance(parsed_data, dict):
+                    # 如果是字典格式，尝试提取data字段
+                    if "data" in parsed_data:
+                        questions_data = parsed_data["data"]
+                    elif "questions" in parsed_data:
+                        questions_data = parsed_data["questions"]
+                    elif "results" in parsed_data:
+                        questions_data = parsed_data["results"]
+                    else:
+                        # 如果字典中没有预期的字段，尝试直接使用
+                        questions_data = parsed_data
+                elif isinstance(parsed_data, list):
+                    # 如果直接是数组格式
+                    questions_data = parsed_data
+                else:
+                    raise ValueError(f"无法识别的响应格式: {type(parsed_data)}")
+                
+                # 确保questions_data是列表
+                if not isinstance(questions_data, list):
+                    raise ValueError(f"题目数据不是列表格式: {type(questions_data)}")
                 
                 # 转换为Question对象
                 questions = []
                 current_time = datetime.now().isoformat()
                 
                 for i, q_data in enumerate(questions_data):
+                    if not isinstance(q_data, dict):
+                        print(f"⚠️ 跳过非字典格式的题目数据: {q_data}")
+                        continue
+                    
                     # 生成题目ID，包含页码信息
                     question_id = f"p{page_index}_q{i+1}"
                     
@@ -278,5 +294,4 @@ class QuestionAgent:
                     print(f"响应内容: {response}")
                     return []
         
-        # 理论上不会到达这里，但为了安全起见
         return []
