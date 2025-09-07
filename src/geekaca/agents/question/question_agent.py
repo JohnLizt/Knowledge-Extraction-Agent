@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 from datetime import datetime
+import re
 from typing import List, Optional
 from pathlib import Path
 
@@ -90,12 +91,13 @@ class QuestionAgent:
             # 2. 逐页调用LLM API提取题目
             print("🤖 调用LLM API提取题目...")
             all_questions = []
+            llm_inputs = []
             for page_idx, page in enumerate(extract_data.pages):
                 print(f"🤖 处理第 {page.index} 页 ({page_idx + 1}/{len(extract_data.pages)})...")
                 
                 # 准备单页数据
                 llm_input, images_data = self._prepare_llm_input_for_page(page, extract_data.source)
-                
+                llm_inputs.append(llm_input)
                 # 调用LLM API
                 questions_data = self._call_llm_api(llm_input, images_data)
                 
@@ -104,7 +106,8 @@ class QuestionAgent:
                 
                 print(f"✅ 第 {page.index} 页提取到 {len(page_questions)} 个题目")
                 all_questions.extend(page_questions)
-            
+
+            self._save_llm_inputs(llm_inputs, source_path)    
             print(f"✅ 成功提取 {len(all_questions)} 个题目")
             return all_questions
             
@@ -114,6 +117,22 @@ class QuestionAgent:
             traceback.print_exc()
             return []
 
+
+    def _save_llm_inputs(self, llm_inputs: List[str], source_path: str):
+        """
+        保存LLM输入
+        """
+        output_file = "data/outputs/" + source_path.stem + "/results/llm_inputs.txt"
+        Path(output_file).parent.mkdir(parents=True, exist_ok=True)
+
+        with open(output_file, "w", encoding="utf-8") as f:
+            for i, llm_input in enumerate(llm_inputs):
+                f.write(f"第 {i+1} 页\n")
+                f.write("=" * 80 + "\n")
+                f.write(llm_input + "\n")
+                f.write("=" * 80 + "\n")
+
+                
     def _prepare_llm_input_for_page(self, page, source_ref) -> tuple[str, List[dict]]:
         """
         准备单页数据发送给LLM的输入
@@ -133,7 +152,7 @@ class QuestionAgent:
         for box_idx, box in enumerate(page.boxes):
             # page_content += f"\n[区域 {box_idx + 1}] 类型: {box.label}\n"
             # page_content += f"坐标: {box.coordinate}\n"
-            
+
             if box.text:
                 page_content += f"{box.text}\n"
             
@@ -209,7 +228,6 @@ class QuestionAgent:
                         id=question_id,
                         stem=q_data.get("stem", ""),
                         description=q_data.get("description"),
-                        blank_sentences=q_data.get("blank_sentences"),
                         options=q_data.get("options"),
                         answer=q_data.get("answer"),
                         explanation=q_data.get("explanation"),

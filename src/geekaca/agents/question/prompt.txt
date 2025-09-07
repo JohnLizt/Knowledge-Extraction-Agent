@@ -4,14 +4,14 @@
 请从以下文档内容中抽取日语学习题目信息，并返回结构化的JSON格式数据。
 
 ## 输出格式
-请返回一个JSON数组，每个json对象包含以下字段：
-1. **stem**: string类型；表示题目要求学习者做什么；必须是日文；必须从文档中抽取
-2. **description**: string 类型；是对stem的解释；必须是中文；必须从文档中抽取
-3. **blank setences**: List[str] 类型 或 null；是有空白的需要做填空的句子列表；用来做填空题训练；必须从文档中抽取
-4. **options**: List[str] 类型 或 null，是选项列表；用来做判断题和选择题训练；必须从文档中抽取
-5. **answer**: string类型，是对stem的直接回答，或者对blank setences的填空结果，或者对options的选择结果；优先在文档中查找答案，实在找不到时，需要你来提供答案；如果题干中有听力相关内容，可以回答"这是一个听力题"
-6. **explanation**: string类型 或 null，对提供的答案的解释、
+请返回一个JSON数组，每个json对象包含以下字段：注意以下字段必须从文档中抽取，只有answer和explanation字段可以生成
+1. **stem**: string类型；表示题干（题目要求学习者做什么）；必须是日文；
+2. **description**: string 类型；是对题干的中文翻译；必须是中文；
+3. **options**: List[str] 类型 或 null，是判断题和选择题的选项列表；
+4. **answer**: string类型，如果stem中有听相关文本，可以回答"这是一个听力题"；如果stem是开放式的问题，answer是对stem的直接回答；如果stem是在空白处填写填空问题，answer是填空后的结果；如果stem是判断题和选择题，answer是判断和选择结果；优先在文档中查找答案，实在找不到时，需要你来生成答案；
+5. **explanation**: string类型 或 null，是对提供的answer的解释
 
 ## 输入内容
-输入内容是一个
+输入是一页有序的文档内容，包含标题、若干个题目及其选项信息，包含无效文本，抽取时要进行识别：
 {page_content}
+

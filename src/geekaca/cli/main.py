@@ -37,7 +37,7 @@ def extract_questions(source: Path) -> None:
         return
     
     print("🤖 初始化QuestionAgent...")
-    llm_provider = AliyunProvider(model="qwen-flash")
+    llm_provider = AliyunProvider(model="qwen-vl-plus")
     agent = QuestionAgent(llm_provider)
     print("✅ QuestionAgent初始化成功")
     

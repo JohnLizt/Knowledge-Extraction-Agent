@@ -13,7 +13,6 @@ class Question(BaseModel):
     id: str
     stem: str
     description: Optional[str] = None
-    blank_sentences: Optional[List[str]] = None
     options: Optional[List[str]] = None
     answer: Optional[str] = None
     explanation: Optional[str] = None

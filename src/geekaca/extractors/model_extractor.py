@@ -147,6 +147,10 @@ class ModelExtractor(Extractor):
             # 4. 输出JSON文件
             json_output_path = self.output_dir / "extractor_output" / f"{pdf_file.stem}_extract_data.json"
             self._save_extract_data_json(extract_data, str(json_output_path))
+
+            # 5. 输出txt报告
+            # txt_output_path = self.output_dir / "extractor_output" / f"{pdf_file.stem}_extract_data.txt"
+            # self._save_extract_data_txt(extract_data, str(txt_output_path))
             
             print(f"🎉 PDF提取完成！")
             print(f"   - 处理页面数: {len(pages)}")
@@ -598,6 +602,61 @@ class ModelExtractor(Extractor):
         except Exception as e:
             print(f"❌ 保存JSON文件失败: {e}")
     
+    def _save_extract_data_txt(self, extract_data: ExtractData, output_path: str):
+        """
+        保存提取数据为txt文件
+        
+        Args:
+            extract_data: 提取的数据对象
+            output_path: 输出文件路径
+        """
+        try:
+            # 转换为字典
+            data_dict = extract_data.model_dump()
+            
+            # 确保输出目录存在
+            Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        
+            report_lines = []
+            report_lines.append("=" * 80)
+            report_lines.append("日语学习文档文本提取报告")
+            report_lines.append("=" * 80)
+            report_lines.append(f"源文件: {data_dict['source']['file']}")
+            report_lines.append(f"提取时间: {data_dict['extracted_at']}")
+            report_lines.append(f"总页数: {len(data_dict['pages'])}")
+            report_lines.append("=" * 80)
+            report_lines.append("")
+            
+            # 遍历每一页
+            for page in data_dict['pages']:
+                page_index = page['index']
+                report_lines.append(f"第 {page_index} 页")
+                report_lines.append("-" * 40)
+                
+                # 收集该页所有text类型的box
+                text_boxes = []
+                for box in page['boxes']:
+                    if box.get('text', '').strip():
+                        text_boxes.append(box['text'].strip())
+                
+                if text_boxes:
+                    # 用换行符连接所有文本
+                    page_text = '\n'.join(text_boxes)
+                    report_lines.append(page_text)
+                else:
+                    report_lines.append("(该页无文本内容)")
+                
+                report_lines.append("")
+                report_lines.append("")
+            
+            report_content = '\n'.join(report_lines)
+            with open(output_path, 'w', encoding='utf-8') as f:
+                f.write(report_content)
+            print(f"✅ txt报告已保存到: {output_path}")
+        except Exception as e:
+            print(f"❌ 保存txt文件失败: {e}")
+
+
     def _get_current_timestamp(self) -> str:
         """获取当前时间戳"""
         from datetime import datetime
