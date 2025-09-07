@@ -354,7 +354,7 @@ class ModelExtractor(Extractor):
         
         return sorted_boxes
     
-    def _filter_furigana_in_box(self, box_ocr_items: List[Dict], threshold: float = 0.8) -> List[str]:
+    def _filter_furigana_in_box(self, box_ocr_items: List[Dict], threshold: float = 0.9) -> List[str]:
         """
         在单个box内过滤振假名
         

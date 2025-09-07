@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
 from pathlib import Path
@@ -37,8 +38,8 @@ def extract_questions(source: Path) -> None:
         return
     
     print("🤖 初始化QuestionAgent...")
-    llm_provider = AliyunProvider(model="qwen-vl-plus")
-    agent = QuestionAgent(llm_provider)
+    llm_provider = AliyunProvider(model="qwen-plus")
+    agent = QuestionAgent(llm_provider, image_support=True)
     print("✅ QuestionAgent初始化成功")
     
     print(f"📄 开始处理文档: {source}")
@@ -46,32 +47,6 @@ def extract_questions(source: Path) -> None:
     
     if questions:
         print(f"\n✅ 成功提取 {len(questions)} 个题目")
-        print("=" * 50)
-        
-        for i, question in enumerate(questions):
-            print(f"\n📝 题目 {i+1}:")
-            print(f"  ID: {question.id}")
-            print(f"  主干: {question.stem}")
-            
-            if question.description:
-                print(f"  描述: {question.description}")
-            
-            if question.options:
-                print(f"  选项:")
-                for j, option in enumerate(question.options):
-                    print(f"    {chr(65+j)}. {option}")
-            
-            if question.answer:
-                print(f"  答案: {question.answer}")
-            
-            if question.explanation:
-                print(f"  解释: {question.explanation}")
-            
-            if question.confidence:
-                print(f"  置信度: {question.confidence:.2f}")
-            
-            print(f"  来源: {question.source.file}")
-            print(f"  提取时间: {question.extracted_at}")
         
         # 6. 保存结果到JSON文件
         output_file = "data/outputs/" + source.stem + "/results/extracted_questions.json"
@@ -82,8 +57,45 @@ def extract_questions(source: Path) -> None:
         
         with open(output_file, 'w', encoding='utf-8') as f:
             json.dump(questions_dict, f, ensure_ascii=False, indent=2)
+
+        print(f"\n💾 json文件已保存到: {output_file}")
+
+        # 7. 保存结果到txt文件
+        output_file = "data/outputs/" + source.stem + "/results/extracted_questions.txt"
+        Path(output_file).parent.mkdir(parents=True, exist_ok=True)
         
-        print(f"\n💾 结果已保存到: {output_file}")
+        with open(output_file, 'w', encoding='utf-8') as f:
+            for i, question in enumerate(questions):
+                f.write(f"\n📝 题目 {i+1}:\n")
+                f.write(f"  ID: {question.id}\n")
+                f.write(f"  主干: {question.stem}\n")
+                
+                if question.description:
+                    f.write(f"  描述: {question.description}\n")
+                
+                if question.options:
+                    f.write(f"  选项:\n")
+                    for j, option in enumerate(question.options):
+                        f.write(f"    {chr(65+j)}. {option}\n")
+                
+                if question.answer:
+                    f.write(f"  答案: {question.answer}\n")
+                
+                if question.explanation:
+                    f.write(f"  解释: {question.explanation}\n")
+                
+                if question.images:
+                    f.write(f"  图像:\n")
+                    for j, image in enumerate(question.images):
+                        f.write(f"    {j+1}. \n")
+                        f.write(f"     大小: {len(base64.b64decode(image.data)) / 1024} KB\n")
+                        f.write(f"     置信度: {image.confidence}\n")
+                        f.write(f"     原因: {image.reason}\n")
+                
+                f.write(f"  来源: {question.source.file}\n")
+                f.write(f"  提取时间: {question.extracted_at}\n")
+                f.write("\n")
+        print(f"\n💾 txt报告结果已保存到: {output_file}")
         
     else:
         print("⚠️ 没有提取到题目")

@@ -8,6 +8,10 @@ class SourceRef(BaseModel):
     file: str = Field(..., description="Source filename")
     page: Optional[int] = Field(None, description="Page number for PDFs")
 
+class Image(BaseModel):
+    data: str
+    confidence: Optional[float] = None
+    reason: Optional[str] = None
 
 class Question(BaseModel):
     id: str
@@ -16,6 +20,7 @@ class Question(BaseModel):
     options: Optional[List[str]] = None
     answer: Optional[str] = None
     explanation: Optional[str] = None
+    images: Optional[List[Image]] = None
     source: SourceRef
     extracted_at: str
     confidence: Optional[float] = None

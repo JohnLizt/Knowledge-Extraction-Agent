@@ -15,7 +15,7 @@ class Box(BaseModel):
     score: float
     coordinate: List[float]
     text: Optional[str] = None
-    image_data: Optional[bytes] = None
+    image_data: Optional[str] = None
 
 class ExtractData(BaseModel):
     source: SourceRef

@@ -11,7 +11,7 @@ from .base import LLMProvider
 class AliyunProvider(LLMProvider):
     """阿里云通义千问 LLM提供商"""
     
-    def __init__(self, model: str = "qwen-flash", api_key: str = None, **kwargs):
+    def __init__(self, model: str = "qwen-flash", api_key: str = 'sk-cb3eb111c6b647548e248ee4cb817efd', **kwargs):
         """
         初始化阿里云通义千问提供商
         
@@ -58,9 +58,7 @@ class AliyunProvider(LLMProvider):
             # 添加其他参数
             api_params.update({k: v for k, v in kwargs.items() if k not in ["response_format"]})
             
-            # api_params["messages"] = [{"role": "user", "content": "介绍你自己，json格式返回"}]
             response = self.client.chat.completions.create(**api_params)
-            # print(response.choices[0].message.content)
 
             return response.choices[0].message.content
             

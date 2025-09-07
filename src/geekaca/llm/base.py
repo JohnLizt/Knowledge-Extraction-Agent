@@ -58,7 +58,7 @@ class LLMProvider(ABC):
         """
         pass
     
-    def build_messages(self, text: str, images_data: List[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    def build_messages(self, text: str, image: Dict[str, Any] = None) -> List[Dict[str, Any]]:
         """
         构建消息列表
         
@@ -71,8 +71,8 @@ class LLMProvider(ABC):
         """
         content = [{"type": "text", "text": text}]
         
-        # if images_data and self.supports_images():
-        #     content.extend(images_data)
+        if image and self.supports_images():
+            content.extend(image)
         
         return [
             {

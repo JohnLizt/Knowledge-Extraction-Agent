@@ -7,8 +7,10 @@ import re
 from typing import List, Optional
 from pathlib import Path
 
+from geekaca.agents.image.image_agent import ImageAgent
 from geekaca.extractors.model_extractor import ModelExtractor
-from geekaca.schemas.question_schema import Question, SourceRef
+from geekaca.llm.aliyun_provider import AliyunProvider
+from geekaca.schemas.question_schema import Image, Question, SourceRef
 from geekaca.llm import LLMProvider, OpenAIProvider
 from geekaca.utils.utils import load_extract_data_from_json
 
@@ -16,12 +18,13 @@ from geekaca.utils.utils import load_extract_data_from_json
 class QuestionAgent:
     """Agent responsible for extracting questions from documents using ModelExtractor and ChatGPT API."""
 
-    def __init__(self, llm_provider: Optional[LLMProvider] = None):
+    def __init__(self, llm_provider: Optional[LLMProvider] = None, image_support: bool = False):
         """
         初始化QuestionAgent
         
         Args:
             llm_provider: LLM提供商实例，如果为None则使用默认的OpenAI提供商
+            image_support: 是否支持图像输入
         """
         
         # 设置LLM提供商
@@ -30,6 +33,12 @@ class QuestionAgent:
         else:
             # 使用默认的OpenAI提供商
             self.llm_provider = OpenAIProvider(model="gpt-4o")
+        
+        # 设置是否支持图像输入
+        self.image_support = image_support
+        self.image_agent = None
+        if self.image_support:
+            self.image_agent = ImageAgent(AliyunProvider(model="qwen-vl-plus"))
         
         # 加载提示词模板
         self.prompt_template = self._load_prompt_template()
@@ -93,17 +102,34 @@ class QuestionAgent:
             all_questions = []
             llm_inputs = []
             for page_idx, page in enumerate(extract_data.pages):
-                print(f"🤖 处理第 {page.index} 页 ({page_idx + 1}/{len(extract_data.pages)})...")
+                print(f" 处理第 {page.index} 页 ({page_idx + 1}/{len(extract_data.pages)})...")
                 
                 # 准备单页数据
                 llm_input, images_data = self._prepare_llm_input_for_page(page, extract_data.source)
                 llm_inputs.append(llm_input)
+
                 # 调用LLM API
-                questions_data = self._call_llm_api(llm_input, images_data)
+                questions_data = self._call_llm_api(llm_input)
                 
                 # 解析响应
                 page_questions = self._parse_llm_response_for_page(questions_data, extract_data.source, page.index)
                 
+                if self.image_support:
+                    # 判断图像与题目的相关性
+                    print(f"🔍 开始提取图像，共 {len(images_data)} 张图像")
+                    for image_data in images_data:
+                        match_result = self.image_agent.judge_image_question_correlation(image_data, page_questions)
+                        if match_result["question_index"] != -1:
+                            matched_question = page_questions[match_result["question_index"]]
+                            if matched_question.images is None:
+                                matched_question.images = []
+                            matched_question.images.append(Image(
+                                data=image_data,
+                                confidence=match_result["confidence"],
+                                reason=match_result["reason"]
+                            ))
+                            print(f"✅ {matched_question.id} 题目提取到图片")
+
                 print(f"✅ 第 {page.index} 页提取到 {len(page_questions)} 个题目")
                 all_questions.extend(page_questions)
 
@@ -157,9 +183,9 @@ class QuestionAgent:
                 page_content += f"{box.text}\n"
             
             if box.label == "image" and box.image_data:
-                    # 使用LLM提供商格式化图像数据
-                    images_data.append(self.llm_provider.format_image_data(box.image_data))
-                    image_counter += 1
+                # 使用LLM提供商格式化图像数据
+                images_data.append(box.image_data)
+                image_counter += 1
         
         # 使用提示词模板
         input_text = self.prompt_template.format(page_content=page_content)
@@ -167,20 +193,19 @@ class QuestionAgent:
         return input_text, images_data
 
 
-    def _call_llm_api(self, input_text: str, images_data: List[dict]) -> str:
+    def _call_llm_api(self, input_text: str) -> str:
         """
         调用LLM API
         
         Args:
             input_text: 输入文本
-            images_data: 图像数据列表
             
         Returns:
             str: API响应
         """
         try:
             # 使用LLM提供商构建消息
-            messages = self.llm_provider.build_messages(input_text, images_data)
+            messages = self.llm_provider.build_messages(input_text)
             
             # 调用API
             response = self.llm_provider.call_api(messages)
@@ -193,7 +218,7 @@ class QuestionAgent:
 
     def _parse_llm_response_for_page(self, response: str, source_ref, page_index: int) -> List[Question]:
         """
-        解析LLM响应并转换为Question对象
+        解析LLM响应并转换为Question对象，支持重试机制
         
         Args:
             response: LLM API响应
@@ -203,24 +228,26 @@ class QuestionAgent:
         Returns:
             List[Question]: Question对象列表
         """
-        try:
-            # 清理响应文本，提取JSON部分
-            response = response.strip()
-            if response.startswith("```json"):
-                response = response[7:]
-            if response.endswith("```"):
-                response = response[:-3]
-            response = response.strip()
-            
-            # 解析JSON
-            questions_data = json.loads(response)
-            
-            # 转换为Question对象
-            questions = []
-            current_time = datetime.now().isoformat()
-            
-            for i, q_data in enumerate(questions_data):
-                try:
+        max_retries = 10
+        
+        for attempt in range(max_retries):
+            try:
+                # 清理响应文本，提取JSON部分
+                response_clean = response.strip()
+                if response_clean.startswith("```json"):
+                    response_clean = response_clean[7:]
+                if response_clean.endswith("```"):
+                    response_clean = response_clean[:-3]
+                response_clean = response_clean.strip()
+                
+                # 解析JSON
+                questions_data = json.loads(response_clean)
+                
+                # 转换为Question对象
+                questions = []
+                current_time = datetime.now().isoformat()
+                
+                for i, q_data in enumerate(questions_data):
                     # 生成题目ID，包含页码信息
                     question_id = f"p{page_index}_q{i+1}"
                     
@@ -235,17 +262,21 @@ class QuestionAgent:
                         extracted_at=current_time,
                     )
                     questions.append(question)
-                except Exception as e:
-                    print(f"⚠️ 解析题目 {i+1} 失败: {e}")
-                    print(f"题目数据: {q_data}")
+                
+                # 解析成功，返回结果
+                if attempt > 0:
+                    print(f"✅ 第 {page_index} 页解析成功 (第 {attempt + 1} 次尝试)")
+                return questions
+                
+            except Exception as e:
+                if attempt < max_retries - 1:
+                    print(f"⚠️ 第 {page_index} 页响应解析失败 (第 {attempt + 1} 次尝试): {e}")
+                    print(f"响应内容: {response}")
                     continue
-            
-            return questions
-            
-        except json.JSONDecodeError as e:
-            print(f"❌ JSON解析失败: {e}")
-            print(f"响应内容: {response}")
-            return []
-        except Exception as e:
-            print(f"❌ 响应解析失败: {e}")
-            return []
+                else:
+                    print(f"❌ 第 {page_index} 页响应解析失败 (重试到达上限 {max_retries} 次): {e}")
+                    print(f"响应内容: {response}")
+                    return []
+        
+        # 理论上不会到达这里，但为了安全起见
+        return []
