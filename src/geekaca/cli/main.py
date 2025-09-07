@@ -8,7 +8,6 @@ from typing import Optional
 import typer
 
 from geekaca.agents import QuestionAgent, KnowledgeAgent
-from geekaca.extractors.pdf_extractor import extract_pdf_to_document
 from geekaca.llm.aliyun_provider import AliyunProvider
 
 

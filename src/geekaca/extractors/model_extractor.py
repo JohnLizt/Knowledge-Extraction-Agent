@@ -15,12 +15,13 @@ import fitz  # PyMuPDF
 from PIL import Image
 import numpy as np
 
+from geekaca.extractors.base import Extractor
 from geekaca.extractors.layout_detector import LayoutDetector
 from geekaca.extractors.ocr import OCRProcessor
 from geekaca.schemas.extract_data_schema import ExtractData, SourceRef, Page, Box
 
 
-class ModelExtractor:
+class ModelExtractor(Extractor):
     """基于模型的PDF数据提取器"""
     
     def __init__(self, 
@@ -117,14 +118,20 @@ class ModelExtractor:
                     # 为每个box填充OCR文本内容和切图
                     filled_boxes = self._fill_box_content(page_boxes, ocr_results, page_image_path)
                     
+                    # 过滤掉header和footer类型的box
+                    filtered_boxes = self._filter_boxes(filled_boxes)
+                    
+                    # 对boxes进行排序
+                    sorted_boxes = self._sort_boxes(filtered_boxes)
+                    
                     # 创建页面对象
                     page = Page(
                         index=i + 1,
-                        boxes=filled_boxes
+                        boxes=sorted_boxes
                     )
                     pages.append(page)
                     
-                    print(f"✅ 第 {i+1} 页处理完成，包含 {len(filled_boxes)} 个box")
+                    print(f"✅ 第 {i+1} 页处理完成，包含 {len(filtered_boxes)} 个box")
             
             finally:
                 pdf_doc.close()
@@ -280,6 +287,69 @@ class ModelExtractor:
         
         return filled_boxes
     
+    def _filter_boxes(self, boxes: List[Box]) -> List[Box]:
+        """
+        过滤掉label为'header'和'footer'的box
+        
+        Args:
+            boxes: 边界框列表
+            
+        Returns:
+            List[Box]: 过滤后的边界框列表
+        """
+        filtered_boxes = []
+        excluded_labels = {'header', 'footer', 'doc_title', 'number'}
+        
+        for box in boxes:
+            if box.label not in excluded_labels:
+                filtered_boxes.append(box)
+            else:
+                print(f"🔍 过滤掉 {box.label} 类型的box")
+        
+        return filtered_boxes
+    
+    def _sort_boxes(self, boxes: List[Box], threshold: int = 30) -> List[Box]:
+        """
+        对boxes进行排序：先按y0升序，再按x0升序排序
+        
+        Args:
+            boxes: 边界框列表
+            
+        Returns:
+            List[Box]: 排序后的边界框列表
+        """
+        if not boxes:
+            return boxes
+        
+        # 首先按y0升序排序
+        boxes_with_y0 = [(box, box.coordinate[1]) for box in boxes]  # (box, y0)
+        boxes_with_y0.sort(key=lambda x: x[1])  # 按y0排序
+        
+        sorted_boxes = []
+        current_row = []
+        current_y0 = None
+        
+        for box, y0 in boxes_with_y0:
+            if current_y0 is None or abs(y0 - current_y0) <= threshold:
+                # 同一行
+                current_row.append(box)
+                current_y0 = y0
+            else:
+                # 新的一行，先对当前行按x0排序
+                current_row.sort(key=lambda b: b.coordinate[0])  # 按x0排序
+                sorted_boxes.extend(current_row)
+                
+                # 开始新行
+                current_row = [box]
+                current_y0 = y0
+        
+        # 处理最后一行
+        if current_row:
+            current_row.sort(key=lambda b: b.coordinate[0])  # 按x0排序
+            sorted_boxes.extend(current_row)
+        
+        return sorted_boxes
+    
     def _filter_furigana_in_box(self, box_ocr_items: List[Dict]) -> List[str]:
         """
         在单个box内过滤振假名
@@ -324,6 +394,7 @@ class ModelExtractor:
     def _is_all_hiragana(self, text: str) -> bool:
         """
         检查文本是否全部为平假名
+        (实际使用中发现OCR可能把平假名识别成符号等，这里暂且放宽条件，只要含有平假名的小字就认为是振假名)
         
         Args:
             text: 待检查的文本
@@ -338,10 +409,10 @@ class ModelExtractor:
         
         # 平假名范围: ひらがな (U+3040-U+309F)
         for char in text:
-            if not ('\u3040' <= char <= '\u309F'):
-                return False
+            if ('\u3040' <= char <= '\u309F'):
+                return True
         
-        return True
+        return False
     
     def _crop_image_from_box(self, page_image_path: str, box_coords: List[float]) -> Optional[str]:
         """

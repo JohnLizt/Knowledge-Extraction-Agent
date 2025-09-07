@@ -132,16 +132,18 @@ class QuestionAgent:
         
         for box_idx, box in enumerate(page.boxes):
             page_content += f"\n[区域 {box_idx + 1}] 类型: {box.label}\n"
-            page_content += f"坐标: {box.coordinate}\n"
+            # page_content += f"坐标: {box.coordinate}\n"
             
             if box.text:
-                page_content += f"文本内容: {box.text}\n"
+                page_content += f"文档内容: {box.text}\n"
             
-            if box.label == "image" and box.image_data:
-                image_counter += 1
-                
-                # 使用LLM提供商格式化图像数据
-                images_data.append(self.llm_provider.format_image_data(box.image_data))
+            if box.label == "image":
+                if box.text:
+                    page_content += f"图像内容: {box.text}\n"
+                if box.image_data:
+                    # 使用LLM提供商格式化图像数据
+                    images_data.append(self.llm_provider.format_image_data(box.image_data))
+                    image_counter += 1
         
         # 使用提示词模板
         input_text = self.prompt_template.format(page_content=page_content)
@@ -210,12 +212,12 @@ class QuestionAgent:
                         id=question_id,
                         stem=q_data.get("stem", ""),
                         description=q_data.get("description"),
+                        blank_sentences=q_data.get("blank_sentences"),
                         options=q_data.get("options"),
                         answer=q_data.get("answer"),
                         explanation=q_data.get("explanation"),
                         source=SourceRef(file=source_ref.file, page=page_index),
                         extracted_at=current_time,
-                        confidence=q_data.get("confidence"),
                     )
                     questions.append(question)
                 except Exception as e:

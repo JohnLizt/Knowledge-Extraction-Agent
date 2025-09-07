@@ -77,7 +77,7 @@ class LLMProvider(ABC):
         return [
             {
                 "role": "system",
-                "content": "你是一个专业的题目提取助手，能够从文档中准确提取题目信息并返回JSON格式的结果。如果文档包含图像，请仔细分析图像内容来提取题目。"
+                "content": "你是一个专业的日语老师，能够从日语教材中准确抽取题目和知识点信息并返回JSON格式的结果。"
             },
             {
                 "role": "user",

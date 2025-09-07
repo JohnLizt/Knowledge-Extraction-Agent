@@ -149,46 +149,6 @@ def _extract_pdf_to_document(path: str, extract_images: bool = True) -> Document
     return document
 
 
-# 布局检测功能已移至 layout_detector.py 模块
-# 请使用 from geekaca.extractors.layout_detector import detect_pdf_layout, detect_image_layout, detect_layout
-
-
-def extract(
-    pdf_path: str, 
-    strip_ruby: bool = True, 
-    extract_images: bool = True,
-    enable_layout_detection: bool = False,
-    config_path: Optional[str] = None
-) -> Document:
-    """
-    提取PDF内容并可选地执行布局检测
-    
-    Args:
-        pdf_path: PDF文件路径
-        strip_ruby: 是否去除ruby注音
-        extract_images: 是否提取图像
-        enable_layout_detection: 是否启用布局检测
-        config_path: 布局检测配置文件路径
-        
-    Returns:
-        Document对象
-    """
-    # 首先提取PDF文本内容
-    document = extract_pdf_to_document(pdf_path, strip_ruby, extract_images)
-    
-    # 如果启用布局检测，执行检测
-    if enable_layout_detection:
-        from geekaca.extractors.layout_detector import detect_pdf_layout
-        layout_results = detect_pdf_layout(pdf_path, config_path)
-        if layout_results:
-            # 将布局检测结果添加到文档元数据中
-            if not hasattr(document, 'metadata'):
-                document.metadata = {}
-            document.metadata['layout_detection'] = layout_results
-    
-    return document
-
-
 def _strip_ruby_annotations(document: Document) -> Document:
     """
     去除文档中的ruby注音
@@ -573,7 +533,7 @@ def _filter_placeholder_characters(document: Document) -> Document:
     return document
 
 
-def extract_pdf_to_document(path: str, strip_ruby: bool = True, extract_images: bool = True, clean_spans: bool = True) -> Document:
+def extract(path: str, strip_ruby: bool = True, extract_images: bool = True, clean_spans: bool = True) -> Document:
     """
     提取PDF内容并返回Document对象
     
