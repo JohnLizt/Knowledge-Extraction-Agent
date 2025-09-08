@@ -115,14 +115,17 @@ class ModelExtractor(Extractor):
                     layout_json_path = page_result['json_file']
                     page_boxes = self._load_layout_boxes(layout_json_path)
                     
-                    # 为每个box填充OCR文本内容和切图
-                    filled_boxes = self._fill_box_content(page_boxes, ocr_results, page_image_path)
-                    
                     # 过滤掉header和footer类型的box
-                    filtered_boxes = self._filter_boxes(filled_boxes)
+                    filtered_boxes = self._filter_boxes(page_boxes)
+                    
+                    # 对重叠的box进行去重
+                    deduplicated_boxes = self._deduplicate_boxes(filtered_boxes)
+                    
+                    # 为每个box填充OCR文本内容和切图
+                    filled_boxes = self._fill_box_content(deduplicated_boxes, ocr_results, page_image_path)
                     
                     # 对boxes进行排序
-                    sorted_boxes = self._sort_boxes(filtered_boxes)
+                    sorted_boxes = self._sort_boxes(filled_boxes)
                     
                     # 创建页面对象
                     page = Page(
@@ -577,6 +580,63 @@ class ModelExtractor(Extractor):
         except Exception as e:
             print(f"⚠️ 重叠比例计算失败: {e}")
             return 0.0
+    
+    def _deduplicate_boxes(self, boxes: List[Box], overlap_threshold: float = 0.8) -> List[Box]:
+        """
+        对重叠的box进行去重，保留较大的box
+        
+        Args:
+            boxes: box列表
+            overlap_threshold: 重叠阈值，默认0.7
+            
+        Returns:
+            List[Box]: 去重后的box列表
+        """
+        try:
+            if not boxes or len(boxes) <= 1:
+                return boxes
+            
+            # 计算每个box的面积
+            boxes_with_area = []
+            for box in boxes:
+                coords = box.coordinate
+                if len(coords) >= 4:
+                    area = (coords[2] - coords[0]) * (coords[3] - coords[1])
+                    boxes_with_area.append((box, area))
+                else:
+                    # 如果坐标不完整，跳过该box
+                    print(f"⚠️ 跳过坐标不完整的box: {coords}")
+                    continue
+            
+            if not boxes_with_area:
+                return boxes
+            
+            # 按面积降序排序，面积大的优先保留
+            boxes_with_area.sort(key=lambda x: x[1], reverse=True)
+            
+            # 去重逻辑
+            deduplicated_boxes = []
+            for i, (box1, area1) in enumerate(boxes_with_area):
+                is_duplicate = False
+                
+                # 检查是否与已保留的box重叠
+                for j, (box2, area2) in enumerate(boxes_with_area[:i]):
+                    if self._is_overlapping(box1.coordinate, box2.coordinate, overlap_threshold):
+                        is_duplicate = True
+                        # print(f"🔍 发现重叠box: {box1.label}(面积:{area1:.0f}) 与 {box2.label}(面积:{area2:.0f})")
+                        break
+                
+                if not is_duplicate:
+                    deduplicated_boxes.append(box1)
+
+            if len(boxes) != len(deduplicated_boxes):
+                print(f"📦 box去重: {len(boxes)} -> {len(deduplicated_boxes)} (移除 {len(boxes) - len(deduplicated_boxes)} 个重叠box)")
+
+            return deduplicated_boxes
+            
+        except Exception as e:
+            print(f"❌ box去重失败: {e}")
+            return boxes
     
     def _save_extract_data_json(self, extract_data: ExtractData, output_path: str):
         """

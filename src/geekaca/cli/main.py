@@ -27,7 +27,7 @@ def _write_jsonl(objects, out: Optional[Path]) -> None:
 
 
 @app.command(name="extract-questions")
-def extract_questions(source: Path) -> None:
+def extract_questions(source: Path, batch_size: int = typer.Option(1, help="批量处理页面数量，默认为1（逐页处理）")) -> None:
     """Extract questions from a document and output as JSONL."""
     print("📚 运行 QuestionAgent")
     print("=" * 50)
@@ -37,9 +37,9 @@ def extract_questions(source: Path) -> None:
         print("   请确保PDF文件存在")
         return
     
-    print("🤖 初始化QuestionAgent...")
+    print(f"🤖 初始化QuestionAgent (批量大小: {batch_size})...")
     llm_provider = AliyunProvider(model="qwen-max")
-    agent = QuestionAgent(llm_provider, image_support=True)
+    agent = QuestionAgent(llm_provider, image_support=True, batch_size=batch_size)
     print("✅ QuestionAgent初始化成功")
     
     print(f"📄 开始处理文档: {source}")
@@ -109,7 +109,7 @@ def extract_questions(source: Path) -> None:
 
 
 @app.command(name="extract-knowledge")
-def extract_knowledge(source: Path) -> None:
+def extract_knowledge(source: Path, batch_size: int = typer.Option(1, help="批量处理页面数量，默认为1（逐页处理）")) -> None:
     """Extract knowledge points from a document and output as JSONL."""
     print("📚 运行 KnowledgeAgent")
     print("=" * 50)
@@ -119,9 +119,9 @@ def extract_knowledge(source: Path) -> None:
         print("   请确保PDF文件存在")
         return
     
-    print("🤖 初始化KnowledgeAgent...")
+    print(f"🤖 初始化KnowledgeAgent (批量大小: {batch_size})...")
     llm_provider = AliyunProvider(model="qwen-max")
-    agent = KnowledgeAgent(llm_provider, image_support=True)
+    agent = KnowledgeAgent(llm_provider, image_support=True, batch_size=batch_size)
     print("✅ KnowledgeAgent初始化成功")
     
     print(f"📄 开始处理文档: {source}")
