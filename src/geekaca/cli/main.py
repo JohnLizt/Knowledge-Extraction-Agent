@@ -38,7 +38,7 @@ def extract_questions(source: Path) -> None:
         return
     
     print("🤖 初始化QuestionAgent...")
-    llm_provider = AliyunProvider(model="qwen-plus")
+    llm_provider = AliyunProvider(model="qwen-max")
     agent = QuestionAgent(llm_provider, image_support=True)
     print("✅ QuestionAgent初始化成功")
     
@@ -73,10 +73,18 @@ def extract_questions(source: Path) -> None:
                 if question.description:
                     f.write(f"  描述: {question.description}\n")
                 
+                if question.type:
+                    f.write(f"  题型: {question.type}\n")
+                
                 if question.options:
                     f.write(f"  选项:\n")
                     for j, option in enumerate(question.options):
                         f.write(f"    {chr(65+j)}. {option}\n")
+                
+                if question.sentences:
+                    f.write(f"  句子:\n")
+                    for j, sentence in enumerate(question.sentences):
+                        f.write(f"    {j+1}. {sentence}\n")
                 
                 if question.answer:
                     f.write(f"  答案: {question.answer}\n")

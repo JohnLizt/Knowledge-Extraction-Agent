@@ -39,7 +39,7 @@ class ImageAgent:
         try:
             # 获取当前文件所在目录
             current_dir = Path(__file__).parent
-            prompt_file = current_dir / "prompt.txt"
+            prompt_file = current_dir / "prompt.md"
             
             if prompt_file.exists():
                 with open(prompt_file, 'r', encoding='utf-8') as f:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Union
 from pydantic import BaseModel, Field
 
 
@@ -17,8 +17,10 @@ class Question(BaseModel):
     id: str
     stem: str
     description: Optional[str] = None
+    type: Optional[str] = None
     options: Optional[List[str]] = None
-    answer: Optional[str] = None
+    sentences: Optional[List[str]] = None
+    answer: Union[str, List[str]] = None
     explanation: Optional[str] = None
     images: Optional[List[Image]] = None
     source: SourceRef
