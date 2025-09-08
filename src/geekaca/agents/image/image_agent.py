@@ -5,6 +5,7 @@ from typing import List, Optional, Dict, Any
 from pathlib import Path
 
 from geekaca.schemas.question_schema import Question
+from geekaca.schemas.knowledge_schema import KnowledgePoint
 from geekaca.llm import LLMProvider, OpenAIProvider
 
 
@@ -94,6 +95,50 @@ class ImageAgent:
                 "reason": f"处理失败: {e}"
             }
     
+    def judge_image_knowledge_correlation(self, image_data: str, knowledge_points: List[KnowledgePoint]) -> Dict[str, Any]:
+        """
+        判断图片与知识点的相关性
+        
+        Args:
+            image_data: base64编码的图片数据
+            knowledge_points: 知识点列表
+            
+        Returns:
+            Dict: 一个最相关的知识点索引，包含knowledge_index, confidence, reason的字典
+        """
+        try:
+            if not knowledge_points:
+                return {
+                    "knowledge_index": -1,
+                    "confidence": 0.0,
+                    "reason": "没有提供知识点列表"
+                }
+
+            # 准备知识点列表文本
+            knowledge_text = self._format_knowledge_list(knowledge_points)
+            
+            # 构建输入文本
+            input_text = self.prompt_template.format(questions_list=knowledge_text)
+            
+            # 准备图像数据
+            input_image = [self.llm_provider.format_image_data(image_data)]
+            
+            # 调用LLM API
+            response = self._call_llm_api(input_text, input_image)
+            
+            # 解析响应
+            result = self._parse_llm_response_for_knowledge(response)
+            
+            return result
+            
+        except Exception as e:
+            print(f"❌ 图片知识点相关性判断失败: {e}")
+            return {
+                "knowledge_index": -1,
+                "confidence": 0.0,
+                "reason": f"处理失败: {e}"
+            }
+    
     def _format_questions_list(self, questions: List[Question]) -> str:
         """
         格式化题目列表为文本
@@ -122,6 +167,26 @@ class ImageAgent:
             questions_text += "\n"
         
         return questions_text
+    
+    def _format_knowledge_list(self, knowledge_points: List[KnowledgePoint]) -> str:
+        """
+        格式化知识点列表为文本
+        
+        Args:
+            knowledge_points: 知识点列表
+            
+        Returns:
+            str: 格式化后的知识点文本
+        """
+        knowledge_text = ""
+        
+        for i, kp in enumerate(knowledge_points):
+            knowledge_text += f"知识点 {i}:\n"
+            knowledge_text += f"  标题: {kp.title}\n"
+            knowledge_text += f"  内容: {kp.content}\n"
+            knowledge_text += "\n"
+        
+        return knowledge_text
     
     def _call_llm_api(self, input_text: str, input_image: List[dict]) -> str:
         """
@@ -202,6 +267,68 @@ class ImageAgent:
             print(f"❌ 响应解析失败: {e}")
             return {
                 "question_index": -1,
+                "confidence": 0.0,
+                "reason": f"响应解析失败: {e}"
+            }
+    
+    def _parse_llm_response_for_knowledge(self, response: str) -> Dict[str, Any]:
+        """
+        解析LLM响应（知识点版本）
+        
+        Args:
+            response: LLM API响应
+            
+        Returns:
+            Dict: 解析后的结果
+        """
+        try:
+            # 清理响应文本，提取JSON部分
+            response = response.strip()
+            if response.startswith("```json"):
+                response = response[7:]
+            if response.endswith("```"):
+                response = response[:-3]
+            response = response.strip()
+            
+            # 解析JSON
+            result = json.loads(response)
+            
+            # 验证必要字段
+            required_fields = ["question_index", "confidence", "reason"]
+            for field in required_fields:
+                if field not in result:
+                    raise ValueError(f"缺少必要字段: {field}")
+            
+            # 验证数据类型
+            if not isinstance(result["question_index"], int):
+                raise ValueError("question_index必须是整数")
+            
+            if not isinstance(result["confidence"], (int, float)):
+                raise ValueError("confidence必须是数字")
+            
+            if not isinstance(result["reason"], str):
+                raise ValueError("reason必须是字符串")
+            
+            # 确保confidence在0-1范围内
+            result["confidence"] = max(0.0, min(1.0, float(result["confidence"])))
+            
+            # 将question_index重命名为knowledge_index
+            result["knowledge_index"] = result.pop("question_index")
+            
+            return result
+            
+        except json.JSONDecodeError as e:
+            print(f"❌ JSON解析失败: {e}")
+            print(f"响应内容: {response}")
+            return {
+                "knowledge_index": -1,
+                "confidence": 0.0,
+                "reason": f"JSON解析失败: {e}"
+            }
+        except Exception as e:
+            print(f"❌ 响应解析失败: {e}")
+            return {
+                "knowledge_index": -1,
                 "confidence": 0.0,
                 "reason": f"响应解析失败: {e}"
             }

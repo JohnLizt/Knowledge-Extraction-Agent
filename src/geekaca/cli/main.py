@@ -81,11 +81,6 @@ def extract_questions(source: Path) -> None:
                     for j, option in enumerate(question.options):
                         f.write(f"    {chr(65+j)}. {option}\n")
                 
-                if question.sentences:
-                    f.write(f"  句子:\n")
-                    for j, sentence in enumerate(question.sentences):
-                        f.write(f"    {j+1}. {sentence}\n")
-                
                 if question.answer:
                     f.write(f"  答案: {question.answer}\n")
                 
@@ -114,11 +109,69 @@ def extract_questions(source: Path) -> None:
 
 
 @app.command(name="extract-knowledge")
-def extract_knowledge(source: Path, out: Optional[Path] = typer.Option(None, help="Output JSONL path")) -> None:
+def extract_knowledge(source: Path) -> None:
     """Extract knowledge points from a document and output as JSONL."""
-    agent = KnowledgeAgent()
-    items = agent.extract_knowledge(str(source))
-    _write_jsonl([x.model_dump() for x in items], out)
+    print("📚 运行 KnowledgeAgent")
+    print("=" * 50)
+    
+    if not Path(source).exists():
+        print(f"❌ 输入文件不存在: {source}")
+        print("   请确保PDF文件存在")
+        return
+    
+    print("🤖 初始化KnowledgeAgent...")
+    llm_provider = AliyunProvider(model="qwen-max")
+    agent = KnowledgeAgent(llm_provider, image_support=True)
+    print("✅ KnowledgeAgent初始化成功")
+    
+    print(f"📄 开始处理文档: {source}")
+    knowledge_points = agent.extract_knowledge(source)
+    
+    if knowledge_points:
+        print(f"\n✅ 成功提取 {len(knowledge_points)} 个知识点")
+        
+        # 保存结果到JSON文件
+        output_file = "data/outputs/" + source.stem + "/results/extracted_knowledge.json"
+        Path(output_file).parent.mkdir(parents=True, exist_ok=True)
+        
+        # 转换为字典格式以便JSON序列化
+        knowledge_dict = [kp.dict() for kp in knowledge_points]
+        
+        with open(output_file, 'w', encoding='utf-8') as f:
+            json.dump(knowledge_dict, f, ensure_ascii=False, indent=2)
+
+        print(f"\n💾 json文件已保存到: {output_file}")
+
+        # 保存结果到txt文件
+        output_file = "data/outputs/" + source.stem + "/results/extracted_knowledge.txt"
+        Path(output_file).parent.mkdir(parents=True, exist_ok=True)
+        
+        with open(output_file, 'w', encoding='utf-8') as f:
+            for i, kp in enumerate(knowledge_points):
+                f.write(f"\n📝 知识点 {i+1}:\n")
+                f.write(f"  ID: {kp.id}\n")
+                f.write(f"  标题: {kp.title}\n")
+                f.write(f"  内容: {kp.content}\n")
+                
+                if kp.images:
+                    f.write(f"  图像:\n")
+                    for j, image in enumerate(kp.images):
+                        f.write(f"     图像{j+1}:\n")
+                        f.write(f"     大小: {len(base64.b64decode(image.data)) / 1024} KB\n")
+                        f.write(f"     置信度: {image.confidence}\n")
+                        f.write(f"     原因: {image.reason}\n")
+                
+                f.write(f"  来源: {kp.source.file}\n")
+                f.write(f"  提取时间: {kp.extracted_at}\n")
+                f.write("\n")
+        print(f"\n💾 txt报告结果已保存到: {output_file}")
+        
+    else:
+        print("⚠️ 没有提取到知识点")
+        print("   可能的原因:")
+        print("   1. 文档中没有知识点内容")
+        print("   2. GPT模型无法识别知识点格式")
+        print("   3. API调用失败")
 
 
 def main() -> None:

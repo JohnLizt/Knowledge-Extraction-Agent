@@ -4,6 +4,7 @@ import json
 import os
 from datetime import datetime
 import re
+import time
 from typing import List, Optional
 from pathlib import Path
 
@@ -195,7 +196,7 @@ class QuestionAgent:
 
     def _call_llm_api(self, input_text: str) -> str:
         """
-        调用LLM API
+        调用LLM API，支持重试机制
         
         Args:
             input_text: 输入文本
@@ -203,97 +204,98 @@ class QuestionAgent:
         Returns:
             str: API响应
         """
-        try:
-            # 使用LLM提供商构建消息
-            messages = self.llm_provider.build_messages(input_text)
-            
-            # 调用API
-            response = self.llm_provider.call_api(messages)
-            
-            return response
-            
-        except Exception as e:
-            print(f"❌ LLM API调用失败: {e}")
-            raise
-
-    def _parse_llm_response_for_page(self, response: str, source_ref, page_index: int) -> List[Question]:
-        """解析LLM响应并转换为Question对象，支持重试机制"""
         max_retries = 10
         
         for attempt in range(max_retries):
             try:
-                # 清理响应文本，提取JSON部分
-                response_clean = response.strip()
-                if response_clean.startswith("```json"):
-                    response_clean = response_clean[7:]
-                if response_clean.endswith("```"):
-                    response_clean = response_clean[:-3]
-                response_clean = response_clean.strip()
+                # 使用LLM提供商构建消息
+                messages = self.llm_provider.build_messages(input_text)
                 
-                # 解析JSON
-                parsed_data = json.loads(response_clean)
+                # 调用API
+                response = self.llm_provider.call_api(messages)
                 
-                # 处理不同的返回格式
-                if isinstance(parsed_data, dict):
-                    # 如果是字典格式，尝试提取data字段
-                    if "data" in parsed_data:
-                        questions_data = parsed_data["data"]
-                    elif "questions" in parsed_data:
-                        questions_data = parsed_data["questions"]
-                    elif "results" in parsed_data:
-                        questions_data = parsed_data["results"]
-                    else:
-                        # 如果字典中没有预期的字段，尝试直接使用
-                        questions_data = parsed_data
-                elif isinstance(parsed_data, list):
-                    # 如果直接是数组格式
-                    questions_data = parsed_data
-                else:
-                    raise ValueError(f"无法识别的响应格式: {type(parsed_data)}")
-                
-                # 确保questions_data是列表
-                if not isinstance(questions_data, list):
-                    raise ValueError(f"题目数据不是列表格式: {type(questions_data)}")
-                
-                # 转换为Question对象
-                questions = []
-                current_time = datetime.now().isoformat()
-                
-                for i, q_data in enumerate(questions_data):
-                    if not isinstance(q_data, dict):
-                        print(f"⚠️ 跳过非字典格式的题目数据: {q_data}")
-                        continue
-                    
-                    # 生成题目ID，包含页码信息
-                    question_id = f"p{page_index}_q{i+1}"
-                    
-                    question = Question(
-                        id=question_id,
-                        stem=q_data.get("stem", ""),
-                        description=q_data.get("description"),
-                        type=q_data.get("type"),
-                        sentences=q_data.get("sentences"),
-                        options=q_data.get("options"),
-                        answer=q_data.get("answer"),
-                        explanation=q_data.get("explanation"),
-                        source=SourceRef(file=source_ref.file, page=page_index),
-                        extracted_at=current_time,
-                    )
-                    questions.append(question)
-                
-                # 解析成功，返回结果
+                # 调用成功，返回响应
                 if attempt > 0:
-                    print(f"✅ 第 {page_index} 页解析成功 (第 {attempt + 1} 次尝试)")
-                return questions
+                    print(f"✅ LLM API调用成功 (第 {attempt + 1} 次尝试)")
+                return response
                 
             except Exception as e:
                 if attempt < max_retries - 1:
-                    print(f"⚠️ 第 {page_index} 页响应解析失败 (第 {attempt + 1} 次尝试): {e}")
-                    print(f"响应内容: {response}")
+                    print(f"⚠️ LLM API调用失败 (第 {attempt + 1} 次尝试): {e}")
+                    time.sleep(1)
                     continue
                 else:
-                    print(f"❌ 第 {page_index} 页响应解析失败 (重试到达上限 {max_retries} 次): {e}")
-                    print(f"响应内容: {response}")
-                    return []
-        
-        return []
+                    print(f"❌ LLM API调用失败 (重试到达上限 {max_retries} 次): {e}")
+                    raise
+
+    def _parse_llm_response_for_page(self, response: str, source_ref, page_index: int) -> List[Question]:
+        """解析LLM响应并转换为Question对象"""
+        try:
+            # 清理响应文本，提取JSON部分
+            response_clean = response.strip()
+            if response_clean.startswith("```json"):
+                response_clean = response_clean[7:]
+            if response_clean.endswith("```"):
+                response_clean = response_clean[:-3]
+            response_clean = response_clean.strip()
+            
+            # 解析JSON
+            parsed_data = json.loads(response_clean)
+            
+            # 处理不同的返回格式
+            if isinstance(parsed_data, dict):
+                # 如果是字典格式，尝试提取data字段
+                if "data" in parsed_data:
+                    questions_data = parsed_data["data"]
+                elif "questions" in parsed_data:
+                    questions_data = parsed_data["questions"]
+                elif "results" in parsed_data:
+                    questions_data = parsed_data["results"]
+                else:
+                    # 如果字典中没有预期的字段，尝试直接使用
+                    questions_data = parsed_data
+            elif isinstance(parsed_data, list):
+                # 如果直接是数组格式
+                questions_data = parsed_data
+            else:
+                raise ValueError(f"无法识别的响应格式: {type(parsed_data)}")
+            
+            # 确保questions_data是列表
+            if not isinstance(questions_data, list):
+                raise ValueError(f"题目数据不是列表格式: {type(questions_data)}")
+            
+            # 转换为Question对象
+            questions = []
+            current_time = datetime.now().isoformat()
+            
+            for i, q_data in enumerate(questions_data):
+                if not isinstance(q_data, dict):
+                    print(f"⚠️ 跳过非字典格式的题目数据: {q_data}")
+                    continue
+                
+                # 生成题目ID，包含页码信息
+                question_id = f"p{page_index}_q{i+1}"
+                
+                question = Question(
+                    id=question_id,
+                    stem=q_data.get("stem", ""),
+                    description=q_data.get("description"),
+                    type=q_data.get("type"),
+                    options=q_data.get("options"),
+                    answer=q_data.get("answer"),
+                    explanation=q_data.get("explanation"),
+                    source=SourceRef(file=source_ref.file, page=page_index),
+                    extracted_at=current_time,
+                )
+                questions.append(question)
+            
+            return questions
+            
+        except json.JSONDecodeError as e:
+            print(f"❌ 第 {page_index} 页JSON解析失败: {e}")
+            print(f"响应内容: {response}")
+            return []
+        except Exception as e:
+            print(f"❌ 第 {page_index} 页响应解析失败: {e}")
+            print(f"响应内容: {response}")
+            return []

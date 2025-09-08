@@ -7,18 +7,18 @@ from pydantic import BaseModel, Field
 class SourceRef(BaseModel):
     file: str = Field(..., description="Source filename")
     page: Optional[int] = Field(None, description="Page number for PDFs")
-    slide: Optional[int] = Field(None, description="Slide number for PPTX")
-    block_ids: Optional[List[str]] = Field(None, description="IDs of layout blocks used")
 
+class Image(BaseModel):
+    data: str
+    confidence: Optional[float] = None
+    reason: Optional[str] = None
 
 class KnowledgePoint(BaseModel):
     id: str
     title: str
     content: str
+    images: Optional[List[Image]] = None
     source: SourceRef
     extracted_at: str
-    confidence: Optional[float] = None
-    links: Optional[List[str]] = None
-    extra: Optional[Dict[str, Any]] = None
 
 

@@ -19,7 +19,6 @@ class Question(BaseModel):
     description: Optional[str] = None
     type: Optional[str] = None
     options: Optional[List[str]] = None
-    sentences: Optional[List[str]] = None
     answer: Union[str, List[str]] = None
     explanation: Optional[str] = None
     images: Optional[List[Image]] = None
